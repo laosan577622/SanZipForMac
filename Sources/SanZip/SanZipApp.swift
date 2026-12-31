@@ -105,6 +105,7 @@ struct MainWindow: View {
     @Bindable var model: Workspace
     @ViewState private var targeted = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(Setting.animations) private var animations = true
     @Environment(\.openSettings) private var openSettings
     private var muted: Bool {
         if model.busy { return false }
@@ -176,10 +177,7 @@ struct MainWindow: View {
         }
         .overlay {
             if targeted {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(.tint, style: StrokeStyle(lineWidth: 2.5, dash: [8, 5]))
-                    .background(.tint.opacity(0.06), in: .rect(cornerRadius: 22))
-                    .padding(12).allowsHitTesting(false)
+                DropHighlight().padding(12).allowsHitTesting(false)
             }
         }
         .dropDestination(for: URL.self, isEnabled: !model.busy) { urls, _ in
@@ -192,6 +190,7 @@ struct MainWindow: View {
         .sheet(item: $model.passwordRequest) { request in
             PasswordSheet(model: model, request: request)
         }
+        .environment(\.playful, animations && !reduceMotion)
         .alert("无法完成操作", isPresented: Binding(get: { model.errorMessage != nil },
                                                    set: { if !$0 { model.errorMessage = nil } })) {
             Button("好", role: .cancel) { model.errorMessage = nil }
@@ -209,8 +208,7 @@ struct Welcome: View {
         GeometryReader { proxy in
             VStack(spacing: 0) {
                 Spacer()
-                FolderArtwork()
-                    .frame(height: min(188, max(140, proxy.size.height * 0.34)))
+                PlayfulFolder(height: min(188, max(140, proxy.size.height * 0.34)), targeted: targeted)
                 Text(targeted ? "松开以添加" : "拖放到这里")
                     .font(.system(size: 27, weight: .bold, design: .rounded))
                     .padding(.top, 16)

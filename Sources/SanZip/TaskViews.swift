@@ -9,6 +9,8 @@ struct PasswordSheet: View {
     @ViewState private var validation: String?
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.playful) private var playful
+    @ViewState private var attempts = 0.0
 
     private var creating: Bool {
         if case .set = request { return true }
@@ -36,6 +38,7 @@ struct PasswordSheet: View {
                 if creating { SecureField("再次输入密码", text: $repeated) }
             }
             .textFieldStyle(.roundedBorder).controlSize(.large)
+            .modifier(PasswordNudge(attempt: attempts))
             if let validation {
                 Text(validation).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             } else if case .unlock(_, failed: true) = request {
@@ -55,15 +58,22 @@ struct PasswordSheet: View {
             }
         }
         .padding(24).frame(width: 380)
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            if case .unlock(_, failed: true) = request { nudge() }
+        }
+    }
+
+    private func nudge() {
+        if playful { withAnimation(.linear(duration: 0.34)) { attempts += 1 } }
     }
 
     private func submit() {
         switch request {
         case .set:
-            guard repeated == password else { validation = "两次输入的密码不同。"; return }
+            guard repeated == password else { validation = "两次输入的密码不同。"; nudge(); return }
             do { try model.format.validate(password: password) }
-            catch { validation = error.localizedDescription; return }
+            catch { validation = error.localizedDescription; nudge(); return }
             model.creationPassword = password
             dismiss()
         case .unlock(let operation, _):
@@ -76,6 +86,7 @@ struct PasswordSheet: View {
 struct TaskView: View {
     let model: Workspace
     let operation: Operation
+    @Environment(\.playful) private var playful
 
     private var name: String {
         switch operation {
@@ -87,7 +98,7 @@ struct TaskView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            FolderArtwork().frame(height: 112)
+            WorkingFolder(operation: operation).frame(height: 112)
             Text(model.cancelling ? "正在取消" : operation.title).font(.title2.bold())
             Text(name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
             HStack {
@@ -95,6 +106,8 @@ struct TaskView: View {
                     ProgressView(value: fraction)
                     Text(fraction, format: .percent.precision(.fractionLength(0)))
                         .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                        .contentTransition(.numericText(value: fraction))
+                        .animation(playful ? .easeOut(duration: 0.15) : nil, value: fraction)
                 } else {
                     ProgressView().progressViewStyle(.linear)
                 }
@@ -113,10 +126,7 @@ struct Completion: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Image(systemName: "checkmark")
-                .font(.system(size: 38, weight: .semibold, design: .rounded))
-                .foregroundStyle(.green).frame(width: 90, height: 90)
-                .glassEffect(.regular.tint(.green.opacity(0.15)), in: .circle)
+            SuccessBadge()
             Text(record.kind.rawValue).font(.system(size: 25, weight: .bold)).padding(.top, 22)
             Text(record.url.lastPathComponent).font(.headline)
                 .lineLimit(1).truncationMode(.middle).padding(.top, 10)
@@ -176,6 +186,8 @@ struct RecentTasks: View {
 
 struct Preferences: View {
     let model: Workspace
+    @AppStorage(Setting.animations) private var animations = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(Setting.format) private var format: ArchiveFormat = .sevenZip
     @AppStorage(Setting.level) private var level: CompressionLevel = .balanced
     @AppStorage(Setting.history) private var history = true
@@ -199,6 +211,8 @@ struct Preferences: View {
                     ForEach(CompressionLevel.allCases) { Text($0.title).tag($0) }
                 }.disabled(format == .tar)
                 Toggle("完成压缩或解压后在访达中显示", isOn: $reveal)
+                Toggle("趣味动画", isOn: $animations)
+                    .help(reduceMotion ? "系统已开启减少动态效果" : "点按首页的拉链文件夹可以切换彩蛋")
             }
             Section("最近任务") {
                 Toggle("在本机保留最近 30 条记录", isOn: $history)

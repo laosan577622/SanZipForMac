@@ -16,20 +16,31 @@ private extension GraphicsContext {
     }
 }
 
-// The window and the bundle icon share the same resolution-independent artwork.
+// A neutral pose keeps the application icon identical to the resting folder.
+struct FolderPose: Sendable {
+    var fan = 0.0
+    var lift = 0.0
+    var zipper = 0.0
+    var kitten = 0.0
+    var blink = 0.0
+    var gaze = 0.0
+}
+
 struct FolderArtwork: View {
+    var pose = FolderPose()
+
     var body: some View {
         Canvas { context, size in
             let scale = min(size.width / 240, size.height / 200)
             context.translateBy(x: (size.width - 240 * scale) / 2, y: (size.height - 200 * scale) / 2)
             context.scaleBy(x: scale, y: scale)
-            Self.folder(in: &context)
+            Self.folder(in: &context, pose: pose)
         }
         .aspectRatio(1.2, contentMode: .fit)
         .accessibilityHidden(true)
     }
 
-    private static func folder(in c: inout GraphicsContext) {
+    private static func folder(in c: inout GraphicsContext, pose: FolderPose) {
         var back = Path()
         back.move(to: point(34, 152))
         back.addLine(to: point(15, 48))
@@ -61,9 +72,17 @@ struct FolderArtwork: View {
                 }
             }
         }
-        page(point(118, 78), -10, [0xC0FCF5, 0x66D6EB])
-        page(point(133, 85), 8, [0xF0FCFF, 0x96CEF6])
-        page(point(116, 96), -3, [0xFFFFFF, 0xD5EDFF], text: true)
+        page(point(118 - 18 * pose.fan, 78 - pose.lift * 0.55), -10 - 12 * pose.fan, [0xC0FCF5, 0x66D6EB])
+        page(point(133 + 14 * pose.fan, 85 - pose.lift * 0.78), 8 + 11 * pose.fan, [0xF0FCFF, 0x96CEF6])
+        page(point(116, 96 - pose.lift), -3 + 5 * pose.fan, [0xFFFFFF, 0xD5EDFF], text: true)
+        if pose.kitten > 0 {
+            c.drawLayer { layer in
+                layer.clip(to: Path(CGRect(x: 20, y: -85, width: 200, height: 170)))
+                layer.translateBy(x: 132 + 7 * pose.gaze, y: 131 - 111 * pose.kitten)
+                layer.rotate(by: .degrees(7 * pose.gaze))
+                kitten(in: &layer, pose: pose)
+            }
+        }
 
         var front = Path()
         front.move(to: point(17, 91))
@@ -89,12 +108,65 @@ struct FolderArtwork: View {
                                                       startPoint: point(106, 69), endPoint: point(115, 177)), lineWidth: 4)
         }
         c.stroke(front, with: .color(Color(rgb: 0x0072D3, opacity: 0.19)), lineWidth: 0.8)
+        if pose.kitten > 0.5 {
+            for x: CGFloat in [90, 172] {
+                let y = (x < 100 ? 71.5 : 67) - 12 * sin((pose.kitten - 0.5) * .pi * 2)
+                let paw = Path(roundedRect: CGRect(x: x - 10, y: y - 7, width: 20, height: 15), cornerRadius: 7)
+                c.drawLayer { layer in
+                    layer.opacity = min(1, (pose.kitten - 0.5) * 6)
+                    layer.addFilter(.shadow(color: .black.opacity(0.25), radius: 2, y: 2))
+                    layer.paint(paw, [0x405C77, 0x14263A], from: point(x, y - 9), to: point(x, y + 7))
+                }
+            }
+        }
         c.translateBy(x: 120, y: 70)
         c.rotate(by: .degrees(-2.7))
-        zipper(in: &c)
+        zipper(in: &c, offset: pose.zipper)
     }
 
-    private static func zipper(in c: inout GraphicsContext) {
+    private static func kitten(in c: inout GraphicsContext, pose: FolderPose) {
+        let ink = Color(rgb: 0x15293E)
+        for side: CGFloat in [-1, 1] {
+            var ear = Path()
+            ear.move(to: point(47 * side, 5))
+            ear.addQuadCurve(to: point(50 * side, -44), control: point(55 * side, -32))
+            ear.addQuadCurve(to: point(10 * side, -19), control: point(45 * side, -51))
+            c.fill(ear, with: .color(ink))
+            c.stroke(ear, with: .color(Color(rgb: 0x7296B8)), lineWidth: 1.3)
+            var inner = Path()
+            inner.move(to: point(44 * side, -10))
+            inner.addLine(to: point(45 * side, -36))
+            inner.addLine(to: point(23 * side, -18))
+            c.fill(inner, with: .color(Color(rgb: 0xEF9994)))
+        }
+        let head = Path(roundedRect: CGRect(x: -53, y: -26, width: 106, height: 88), cornerRadius: 35)
+        c.paint(head, [0x38526A, 0x0F2035], from: point(-4, -26), to: point(7, 48))
+        let h = max(1.6, 21 * (1 - pose.blink))
+        for side: CGFloat in [-1, 1] {
+            let x = side * 23
+            let eye = Path(ellipseIn: CGRect(x: x - 11, y: 6 - h/2, width: 22, height: h))
+            c.fill(eye, with: .color(Color(rgb: 0xFFDF83)))
+            c.drawLayer { layer in
+                layer.clip(to: eye)
+                let pupil = x + 4 * pose.gaze
+                layer.fill(Path(ellipseIn: CGRect(x: pupil - 6, y: -3, width: 12, height: 18)), with: .color(ink))
+                layer.fill(Path(ellipseIn: CGRect(x: pupil - 4, y: -2, width: 4, height: 4)), with: .color(.white))
+            }
+            for y: CGFloat in [19, 25] {
+                var whisker = Path()
+                whisker.move(to: point(36 * side, y))
+                whisker.addLine(to: point(62 * side, y + (y - 22) * 1.5))
+                c.stroke(whisker, with: .color(.white.opacity(0.7)), lineWidth: 1.4)
+            }
+            var mouth = Path()
+            mouth.move(to: point(0, 19))
+            mouth.addQuadCurve(to: point(7 * side, 21), control: point(3 * side, 26))
+            c.stroke(mouth, with: .color(.white.opacity(0.8)), lineWidth: 1.7)
+        }
+        c.fill(Path(ellipseIn: CGRect(x: -4, y: 14, width: 8, height: 6)), with: .color(Color(rgb: 0xFFAAA3)))
+    }
+
+    private static func zipper(in c: inout GraphicsContext, offset: CGFloat) {
         func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) -> Path {
             Path(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: r)
         }
@@ -105,6 +177,7 @@ struct FolderArtwork: View {
             c.paint(box(x, y, 11, 4.9, 1.3), [0xF4FFFF, 0xA8DEF9, 0x6AADE5], from: point(0, y), to: point(0, y + 5))
         }
         let metal: [UInt32] = [0xADCEE1, 0xFFFFFF, 0xDBF0F8, 0xFFFFFF, 0x85ADC9]
+        c.translateBy(x: 0, y: offset)
         c.drawLayer { layer in
             layer.addFilter(.shadow(color: Color(rgb: 0x002C70, opacity: 0.52), radius: 3, y: 4))
             let slider = box(-16, 30, 32, 29, 9)

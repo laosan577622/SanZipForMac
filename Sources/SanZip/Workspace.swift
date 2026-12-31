@@ -53,6 +53,7 @@ enum PasswordRequest: Identifiable {
 }
 
 enum Setting {
+    static let animations = "playfulAnimations"
     static let format = "archiveFormat"
     static let level = "compressionLevel"
     static let history = "keepHistory"

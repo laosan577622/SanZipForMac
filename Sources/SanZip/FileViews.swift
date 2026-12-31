@@ -29,6 +29,7 @@ extension View {
 
 struct Composer: View {
     @Bindable var model: Workspace
+    @Environment(\.playful) private var playful
 
     var body: some View {
         VStack(spacing: 14) {
@@ -92,10 +93,13 @@ struct Composer: View {
                     }
                 }
                 .onDeleteCommand { model.remove(model.inputSelection) }
+                .animation(playful ? .snappy(duration: 0.24) : nil, value: model.sources.count)
                 .fileSurface()
             }
             HStack(spacing: 10) {
                 Text("共 \(model.sources.count) 项").foregroundStyle(.secondary)
+                    .contentTransition(.numericText(value: Double(model.sources.count)))
+                    .animation(playful ? .snappy : nil, value: model.sources.count)
                 if !model.inputSelection.isEmpty {
                     Button("移除所选") { model.remove(model.inputSelection) }.buttonStyle(.glass)
                 }
@@ -114,6 +118,7 @@ struct ArchiveBrowser: View {
     @Bindable var model: Workspace
     let index: ArchiveIndex
     @FocusState private var searching: Bool
+    @Environment(\.playful) private var playful
 
     private var visible: [ArchiveItem] {
         if model.query.isEmpty { return index.contents(in: model.folder) }
@@ -142,6 +147,7 @@ struct ArchiveBrowser: View {
                 Spacer()
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        .symbolEffect(.bounce, value: playful && searching)
                     TextField("搜索压缩包", text: $model.query)
                         .textFieldStyle(.plain).focused($searching)
                         .onChange(of: model.query) { model.selection = [] }
