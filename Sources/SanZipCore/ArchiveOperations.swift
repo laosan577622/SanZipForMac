@@ -45,6 +45,10 @@ public enum CompressionLevel: Int, Sendable, CaseIterable, Identifiable {
     }
 }
 
+public enum ExtractionLayout: Sendable {
+    case smart, namedFolder, currentFolder
+}
+
 struct StagingArea {
     let root: URL
     let folder: URL
@@ -209,25 +213,34 @@ extension SevenZip {
     public func extract(_ archive: ArchiveIndex, to parent: URL, selection: Set<String> = [],
                         password: String? = nil, smart: Bool = true, progress: @escaping ProgressHandler = { _ in }) async throws -> URL {
         try await withReader(for: archive.url) { reader in
-            try await extract(archive, reading: reader, to: parent, selection: selection, password: password, smart: smart, progress: progress)
+            try await extract(archive, reading: reader, to: parent, selection: selection, password: password,
+                              layout: smart ? .smart : .namedFolder, progress: progress)
         }
     }
 
-    // A Finder operation lists and extracts the same payload in one pass.
     public func extractHere(_ url: URL, password: String? = nil,
                             smart: Bool = true, windowsCompatible: Bool = true,
+                            progress: @escaping ProgressHandler = { _ in }) async throws -> (ArchiveIndex, URL) {
+        try await extractHere(url, password: password, layout: smart ? .smart : .namedFolder,
+                              windowsCompatible: windowsCompatible, progress: progress)
+    }
+
+    // A Finder operation lists and extracts the same payload in one pass.
+    public func extractHere(_ url: URL, destination: URL? = nil, password: String? = nil,
+                            layout: ExtractionLayout, windowsCompatible: Bool = true,
                             progress: @escaping ProgressHandler = { _ in }) async throws -> (ArchiveIndex, URL) {
         try await withReader(for: url) { reader in
             let index = try await inspect(reader, password: password, windowsCompatible: windowsCompatible)
             if index.encrypted && password == nil { throw ArchiveError.needsPassword }
-            let result = try await extract(index, reading: reader, to: url.deletingLastPathComponent(),
-                                           selection: [], password: password, smart: smart, progress: progress)
+            let result = try await extract(index, reading: reader, to: destination ?? url.deletingLastPathComponent(),
+                                           selection: [], password: password, layout: layout, progress: progress)
             return (index, result)
         }
     }
 
     private func extract(_ archive: ArchiveIndex, reading reader: ArchiveReader, to parent: URL,
-                         selection: Set<String>, password: String?, smart: Bool, progress: @escaping ProgressHandler) async throws -> URL {
+                         selection: Set<String>, password: String?, layout: ExtractionLayout,
+                         progress: @escaping ProgressHandler) async throws -> URL {
         try Task.checkCancellation()
         let stage = try StagingArea(at: parent)
         defer { stage.dispose() }
@@ -250,19 +263,24 @@ extension SevenZip {
         }
         try Task.checkCancellation()
         try stage.restoreNames(archive.renamedComponents)
-        if smart, selection.isEmpty, archive.contents(in: "").count == 1, let only = try stage.singleFolder() {
+        if layout == .smart, selection.isEmpty, archive.contents(in: "").count == 1, let only = try stage.singleFolder() {
             _ = try validateExtractedFiles(in: only, archive: archive.url)
             return try stage.publish(only, as: parent.appendingPathComponent(only.lastPathComponent, isDirectory: true), directory: true)
         }
-        let itemCount = try validateExtractedFiles(in: stage.folder, archive: archive.url)
+        let itemCount = try validateExtractedFiles(in: stage.folder, archive: archive.url,
+                                                   separateRoots: layout == .currentFolder)
         if itemCount == 0 && !archive.items.isEmpty {
             throw ArchiveError.message("没有解压出匹配的文件，请重新打开压缩包。")
+        }
+        if layout == .currentFolder {
+            try stage.publishContents(to: parent)
+            return parent
         }
         let target = parent.appendingPathComponent(archive.extractionFolderName, isDirectory: true)
         return try stage.publish(stage.folder, as: target, directory: true)
     }
 
-    func validateExtractedFiles(in folder: URL, archive: URL) throws -> Int {
+    func validateExtractedFiles(in folder: URL, archive: URL, separateRoots: Bool = false) throws -> Int {
         let base = folder.resolvingSymlinksInPath().path + "/"
         let fm = FileManager.default
         let quarantine = try DownloadQuarantine(of: archive)
@@ -283,6 +301,20 @@ extension SevenZip {
                 let resolved = url.deletingLastPathComponent().appendingPathComponent(link).standardizedFileURL.resolvingSymlinksInPath()
                 guard !link.hasPrefix("/"), resolved.path.hasPrefix(base) else {
                     throw ArchiveError.message("已停止解压，压缩包含有指向目标文件夹以外的链接。")
+                }
+                // A top-level item may be renamed on collision. A link between
+                // roots could then point to a pre-existing item in the destination.
+                if separateRoots {
+                    var depth = iterator.level - 2
+                    for part in link.split(separator: "/") where part != "." {
+                        depth += part == ".." ? -1 : 1
+                        if depth < 0 { break }
+                    }
+                    guard iterator.level > 1, depth >= 0,
+                          let root = url.pathComponents.suffix(iterator.level).first,
+                          resolved.path == base + root || resolved.path.hasPrefix(base + root + "/") else {
+                        throw ArchiveError.message("压缩包中有跨目录的符号链接，请选择解压到同名文件夹。")
+                    }
                 }
             } else if info.isDirectory != true && (info.isRegularFile != true || (info.linkCount ?? 1) > 1) {
                 throw ArchiveError.message("已停止解压，压缩包中包含不支持的特殊文件或硬链接。")

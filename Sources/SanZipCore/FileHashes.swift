@@ -7,9 +7,26 @@ public struct FileHashes: Identifiable, Sendable {
     public let bytes: Int64
     public let results: [(algorithm: String, digest: String)]
 
+    // GitHub formats release digests as "sha256:<hex>". Never ignore an
+    // explicit algorithm or compare only a matching substring of the input.
+    public func compare(_ reference: String) -> (algorithm: String, matches: Bool)? {
+        guard reference.utf8.count <= 512 else { return nil }
+        let parts = reference.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let last = parts.last else { return nil }
+        let value = last.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard value.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        let prefix = parts.count == 2 ? parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() : nil
+        for result in results where result.digest.utf8.count == value.utf8.count {
+            let algorithm = result.algorithm.lowercased()
+            if let prefix, prefix != algorithm && prefix != algorithm.replacingOccurrences(of: "-", with: "") { continue }
+            return (result.algorithm, result.digest == value)
+        }
+        return nil
+    }
+
     public func matchingAlgorithm(_ reference: String) -> String? {
-        let input = reference.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return results.first { $0.digest == input }?.algorithm
+        guard let comparison = compare(reference), comparison.matches else { return nil }
+        return comparison.algorithm
     }
 
     public static func calculate(_ url: URL, progress: @escaping ProgressHandler = { _ in }) async throws -> Self {

@@ -86,7 +86,9 @@ public struct ArchiveIndex: Sendable {
         return extractionFolderName
     }
 
-    public var extractionFolderName: String {
+    public var extractionFolderName: String { Self.extractionFolderName(for: url) }
+
+    public static func extractionFolderName(for url: URL) -> String {
         let base = url.pathExtension == "001" ? url.deletingPathExtension() : url
         let name = CompressedTar(base)?.name ?? base.deletingPathExtension().lastPathComponent
         return ["", ".", ".."].contains(name) ? "解压文件" : name

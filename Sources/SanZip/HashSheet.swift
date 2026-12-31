@@ -35,14 +35,18 @@ struct HashSheet: View {
                     if i != hashes.results.count - 1 { Divider() }
                 }
             }.padding(16).fileSurface()
-            TextField("粘贴预期的哈希值进行比对", text: $reference)
+            TextField("粘贴哈希值或 GitHub 的 sha256:…", text: $reference)
                 .textFieldStyle(.roundedBorder).controlSize(.large)
             HStack {
                 if !reference.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if let algorithm = hashes.matchingAlgorithm(reference) {
-                        Label("\(algorithm) 一致", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    if let result = hashes.compare(reference) {
+                        if result.matches {
+                            Label("\(result.algorithm) 一致", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        } else {
+                            Label("\(result.algorithm) 不一致", systemImage: "xmark.circle.fill").foregroundStyle(.red)
+                        }
                     } else {
-                        Label("哈希值不一致", systemImage: "xmark.circle.fill").foregroundStyle(.red)
+                        Label("请检查算法、长度和哈希格式", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
                     }
                 } else if let copied {
                     Text("已复制 \(copied)").foregroundStyle(.secondary)
@@ -52,5 +56,16 @@ struct HashSheet: View {
             }
         }
         .padding(24).frame(width: 570)
+        .onAppear {
+            if reference.isEmpty, let value = Self.prefill(from: .general, for: hashes) {
+                reference = value
+            }
+        }
+    }
+
+    static func prefill(from board: NSPasteboard, for hashes: FileHashes) -> String? {
+        guard let text = board.string(forType: .string), text.utf8.count <= 512,
+              text.contains(":"), hashes.compare(text) != nil else { return nil }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

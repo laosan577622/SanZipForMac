@@ -50,9 +50,83 @@
         </dict>
         <dict>
             <key>NSMenuItem</key>
+            <dict><key>default</key><string>用 SanZip 添加到已有压缩包…</string></dict>
+            <key>NSMessage</key><string>handleFiles</string>
+            <key>NSUserData</key><string>append</string>
+            <key>NSPortName</key><string>SanZip</string>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.item</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict><key>default</key><string>用 SanZip 快速压缩为 ZIP</string></dict>
+            <key>NSMessage</key><string>handleFiles</string>
+            <key>NSUserData</key><string>zip</string>
+            <key>NSPortName</key><string>SanZip</string>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.item</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict><key>default</key><string>用 SanZip 快速压缩为 7z</string></dict>
+            <key>NSMessage</key><string>handleFiles</string>
+            <key>NSUserData</key><string>sevenZip</string>
+            <key>NSPortName</key><string>SanZip</string>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.item</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict><key>default</key><string>用 SanZip 解压到当前文件夹</string></dict>
+            <key>NSMessage</key><string>handleFiles</string>
+            <key>NSUserData</key><string>extractCurrent</string>
+            <key>NSPortName</key><string>SanZip</string>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.archive</string>
+                <string>public.zip-archive</string>
+                <string>org.7-zip.7-zip-archive</string>
+                <string>com.rarlab.rar-archive</string>
+                <string>public.tar-archive</string>
+                <string>org.gnu.gnu-zip-archive</string>
+                <string>public.bzip2-archive</string>
+                <string>org.tukaani.xz-archive</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
             <dict><key>default</key><string>用 SanZip 解压到同名文件夹</string></dict>
             <key>NSMessage</key><string>handleFiles</string>
             <key>NSUserData</key><string>extract</string>
+            <key>NSPortName</key><string>SanZip</string>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.archive</string>
+                <string>public.zip-archive</string>
+                <string>org.7-zip.7-zip-archive</string>
+                <string>com.rarlab.rar-archive</string>
+                <string>public.tar-archive</string>
+                <string>org.gnu.gnu-zip-archive</string>
+                <string>public.bzip2-archive</string>
+                <string>org.tukaani.xz-archive</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict><key>default</key><string>用 SanZip 解压到…</string></dict>
+            <key>NSMessage</key><string>handleFiles</string>
+            <key>NSUserData</key><string>extractTo</string>
             <key>NSPortName</key><string>SanZip</string>
             <key>NSRequiredContext</key><dict/>
             <key>NSSendFileTypes</key>
@@ -84,6 +158,37 @@
                 <string>org.gnu.gnu-zip-archive</string>
                 <string>public.bzip2-archive</string>
                 <string>org.tukaani.xz-archive</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict><key>default</key><string>用 SanZip 校验压缩包</string></dict>
+            <key>NSMessage</key><string>handleFiles</string>
+            <key>NSUserData</key><string>verify</string>
+            <key>NSPortName</key><string>SanZip</string>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.archive</string>
+                <string>public.zip-archive</string>
+                <string>org.7-zip.7-zip-archive</string>
+                <string>com.rarlab.rar-archive</string>
+                <string>public.tar-archive</string>
+                <string>org.gnu.gnu-zip-archive</string>
+                <string>public.bzip2-archive</string>
+                <string>org.tukaani.xz-archive</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict><key>default</key><string>用 SanZip 校验文件哈希</string></dict>
+            <key>NSMessage</key><string>handleFiles</string>
+            <key>NSUserData</key><string>hash</string>
+            <key>NSPortName</key><string>SanZip</string>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.data</string>
             </array>
         </dict>
     </array>

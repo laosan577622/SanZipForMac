@@ -71,16 +71,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window?.deminiaturize(nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        guard !model.busy, model.passwordRequest == nil, window?.attachedSheet == nil else {
+        guard !model.busy, model.passwordRequest == nil, model.hashes == nil, model.editRequest == nil,
+              window?.attachedSheet == nil else {
             error.pointee = "请先完成或取消 SanZip 中的当前操作。"
             return
         }
         switch userData {
         case "compose":
             model.add(urls, appending: model.screen == .compose)
-        case "extract":
+        case "append":
+            model.chooseExistingArchive(for: urls)
+        case "zip":
+            model.quickCompress(urls, as: .zip)
+        case "sevenZip":
+            model.quickCompress(urls, as: .sevenZip)
+        case "extract", "extractCurrent":
             model.home()
-            model.run(.extractHere(urls[...]))
+            model.run(.extractHere(urls[...], layout: userData == "extractCurrent" ? .currentFolder : .namedFolder))
+        case "extractTo":
+            model.chooseExtractionFolder(for: urls)
+        case "hash", "verify":
+            guard urls.count == 1, !InputFile(urls[0]).isFolder else {
+                error.pointee = "请一次选择一个文件进行校验。"
+                return
+            }
+            model.run(userData == "hash" ? .hash(urls[0]) : .inspect(urls[0], then: .verify))
         case "preview":
             guard urls.count == 1 else {
                 model.errorMessage = "请一次选择一个压缩包进行预览。"

@@ -29,10 +29,14 @@ enum Screen: Hashable {
 }
 
 enum Operation {
-    case inspect(URL)
+    enum AfterOpening {
+        case browse, verify, append([URL])
+    }
+
+    case inspect(URL, then: AfterOpening = .browse)
     case compress(URL)
     case extract(URL, Set<String>)
-    case extractHere(ArraySlice<URL>)
+    case extractHere(ArraySlice<URL>, destination: URL? = nil, layout: ExtractionLayout? = nil)
     case quickLook(ArchiveItem)
     case hash(URL)
     case hashMember(ArchiveItem)
@@ -42,14 +46,16 @@ enum Operation {
 
     var title: String {
         switch self {
-        case .inspect: "正在读取目录"
+        case .inspect(_, .verify): "正在校验"
+        case .inspect(_, .append): "正在添加到压缩包"
+        case .inspect(_, .browse): "正在读取目录"
         case .quickLook: "正在准备预览"
         case .edit: "正在更新压缩包"
         case .hash, .hashMember: "正在计算文件哈希"
         case .unlockDrag: "正在解锁压缩包"
         case .compress: "正在压缩"
         case .extract: "正在解压"
-        case .extractHere(let files): files.count > 1 ? "正在解压（剩余 \(files.count) 项）" : "正在解压"
+        case .extractHere(let files, _, _): files.count > 1 ? "正在解压（剩余 \(files.count) 项）" : "正在解压"
         case .verify: "正在校验"
         }
     }
@@ -206,6 +212,46 @@ final class Workspace {
         panel.canChooseDirectories = false
         present(panel) { [self] in
             if let url = panel.url { run(.hash(url)) }
+        }
+    }
+
+    func quickCompress(_ urls: [URL], as kind: ArchiveFormat) {
+        guard !busy, !urls.isEmpty else { return }
+        add(urls, appending: false)
+        guard let first = sources.first else { return }
+        format = kind
+        let name = sources.count == 1 ? first.base : "归档"
+        let destination = first.url.deletingLastPathComponent().appendingPathComponent(name + "." + kind.rawValue)
+        run(.compress(destination))
+    }
+
+    func chooseExistingArchive(for urls: [URL]) {
+        guard let first = urls.first, !busy else { return }
+        let panel = NSOpenPanel()
+        panel.title = "添加到已有压缩包"
+        panel.directoryURL = first.deletingLastPathComponent()
+        panel.prompt = "添加"
+        panel.canChooseDirectories = false
+        panel.message = "将所选 \(urls.count) 项添加到目标压缩包的根目录并保存。遇到同名项目时停止。"
+        present(panel) { [self] in
+            if let target = panel.url { run(.inspect(target, then: .append(urls))) }
+        }
+    }
+
+    func chooseExtractionFolder(for urls: [URL]) {
+        guard let first = urls.first, !busy else { return }
+        let panel = NSOpenPanel()
+        panel.title = "解压到"
+        panel.prompt = "解压"
+        panel.directoryURL = first.deletingLastPathComponent()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.message = "在所选位置为每个压缩包单独生成文件夹，重名时自动编号。"
+        present(panel) { [self] in
+            guard let destination = panel.url else { return }
+            home()
+            run(.extractHere(urls[...], destination: destination))
         }
     }
 
@@ -383,15 +429,30 @@ final class Workspace {
             }
             do {
                 switch operation {
-                case .inspect(let url):
-                    let index = try await engine.inspect(url, password: key, windowsCompatible: windowsCompatible)
+                case .inspect(let url, let action):
+                    var index = try await engine.inspect(url, password: key, windowsCompatible: windowsCompatible)
                     try Task.checkCancellation()
+                    switch action {
+                    case .browse: break
+                    case .verify:
+                        if index.encrypted && key == nil { throw ArchiveError.needsPassword }
+                        try await engine.verify(url, password: key, progress: update)
+                    case .append(let files):
+                        if index.encrypted && key == nil { throw ArchiveError.needsPassword }
+                        index = try await engine.edit(.add(files, folder: ""), in: index, password: key,
+                                                      windowsCompatible: windowsCompatible, progress: update)
+                    }
                     archive = index
                     archivePassword = key
                     creationPassword = ""
                     sources = []
                     navigate(to: "")
-                    screen = .preview
+                    if case .append(let urls) = action {
+                        let names = Set(urls.map(\.lastPathComponent))
+                        selection = Set(index.contents(in: "").filter { names.contains($0.name) }.map(\.path))
+                    }
+                    if case .verify = action { finish(.verify, url) }
+                    else { screen = .preview }
                 case .compress(let url):
                     let output = try await engine.create(sources.map(\.url), at: url, format: format, level: level,
                                                          password: key, windowsCompatible: windowsCompatible,
@@ -405,14 +466,16 @@ final class Workspace {
                                                           smart: smartExtraction, progress: update)
                     archivePassword = key
                     finish(.extract, output)
-                case .extractHere(var files):
+                case .extractHere(var files, let destination, let layout):
+                    let resolved = layout ?? (smartExtraction ? .smart : .namedFolder)
                     while let url = files.first {
                         try Task.checkCancellation()
-                        retry = .extractHere(files)
+                        retry = .extractHere(files, destination: destination, layout: resolved)
                         job = retry
                         progress = nil
-                        let (index, output) = try await engine.extractHere(url, password: triedKey, smart: smartExtraction,
-                                                                          windowsCompatible: windowsCompatible, progress: update)
+                        let (index, output) = try await engine.extractHere(url, destination: destination, password: triedKey,
+                                                                         layout: resolved, windowsCompatible: windowsCompatible,
+                                                                         progress: update)
                         archive = index
                         archivePassword = triedKey
                         files = files.dropFirst()
@@ -473,7 +536,7 @@ final class Workspace {
                     passwordRequest = .unlock(retry, failed: triedKey != nil)
                 }
             } catch {
-                if case .extractHere(let files) = retry, let file = files.first {
+                if case .extractHere(let files, _, _) = retry, let file = files.first {
                     errorMessage = "「\(file.lastPathComponent)」解压失败。\(error.localizedDescription)" +
                         (files.count > 1 ? "\n另有 \(files.count - 1) 个压缩包尚未处理。" : "")
                 } else { errorMessage = error.localizedDescription }

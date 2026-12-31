@@ -21,10 +21,10 @@ struct PasswordSheet: View {
             return model.format == .sevenZip ? "使用 AES-256 同时加密文件内容和文件名。" :
                 "ZIP 使用 AES-256 加密内容，文件名仍可见。密码仅支持英文、数字与半角符号。"
         }
-        if case .unlock(let operation, _) = request, case .inspect(let file) = operation {
+        if case .unlock(let operation, _) = request, case .inspect(let file, _) = operation {
             return file.lastPathComponent
         }
-        if case .unlock(.extractHere(let files), _) = request { return files.first?.lastPathComponent ?? "" }
+        if case .unlock(.extractHere(let files, _, _), _) = request { return files.first?.lastPathComponent ?? "" }
         if case .unlock(.unlockDrag, _) = request { return "解锁后，请重新拖出需要的项目。" }
         return model.archive?.url.lastPathComponent ?? ""
     }
@@ -91,9 +91,9 @@ struct TaskView: View {
 
     private var name: String {
         switch operation {
-        case .inspect(let url), .compress(let url), .hash(let url): return url.lastPathComponent
+        case .inspect(let url, _), .compress(let url), .hash(let url): return url.lastPathComponent
         case .quickLook(let item), .hashMember(let item): return item.name
-        case .extractHere(let urls): return urls.first?.lastPathComponent ?? ""
+        case .extractHere(let urls, _, _): return urls.first?.lastPathComponent ?? ""
         default: return model.archive?.url.lastPathComponent ?? ""
         }
     }
@@ -177,6 +177,18 @@ struct RecentTasks: View {
                     .contextMenu {
                         if record.kind != .extract {
                             Button("打开压缩包") { model.run(.inspect(record.url)) }
+                            Divider()
+                            Button("解压到当前文件夹") {
+                                model.run(.extractHere([record.url][...], layout: .currentFolder))
+                            }
+                            Button("解压到「\(ArchiveIndex.extractionFolderName(for: record.url))」文件夹") {
+                                model.run(.extractHere([record.url][...], layout: .namedFolder))
+                            }
+                            Button("解压到…") { model.chooseExtractionFolder(for: [record.url]) }
+                            Divider()
+                            Button("校验压缩包") { model.run(.inspect(record.url, then: .verify)) }
+                            Button("校验文件哈希") { model.run(.hash(record.url)) }
+                            Divider()
                         }
                         Button("在访达中显示") { model.reveal(record.url) }
                     }
@@ -200,6 +212,7 @@ struct Preferences: View {
     var body: some View {
         TabView {
             Tab("通用", systemImage: "gearshape") { general }
+            Tab("右键菜单", systemImage: "menubar.rectangle") { FinderServicesView() }
             Tab("默认打开方式", systemImage: "doc.badge.gearshape.fill") { AssociationView() }
         }
         .frame(width: 500, height: 520)

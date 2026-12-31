@@ -86,6 +86,33 @@ extension StagingArea {
         return info.isDirectory == true && info.isSymbolicLink != true ? child : nil
     }
 
+    // Only move validated top-level items. Never merge into an existing folder
+    // or apply the archive's quarantine to the user's destination directory.
+    func publishContents(to parent: URL) throws {
+        let fm = FileManager.default
+        let names = try fm.contentsOfDirectory(atPath: folder.path)
+        var moved = [(source: URL, output: URL, inode: ino_t)]()
+        do {
+            for name in names {
+                try Task.checkCancellation()
+                let source = folder.appendingPathComponent(name)
+                var info = stat()
+                guard lstat(source.path, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                let directory = info.st_mode & S_IFMT == S_IFDIR
+                let target = parent.appendingPathComponent(name, isDirectory: directory)
+                let output = try publish(source, as: target, directory: directory)
+                moved.append((source, output, info.st_ino))
+            }
+        } catch {
+            for item in moved.reversed() {
+                var info = stat()
+                guard lstat(item.output.path, &info) == 0, info.st_ino == item.inode else { continue }
+                _ = renamex_np(item.output.path, item.source.path, UInt32(RENAME_EXCL))
+            }
+            throw error
+        }
+    }
+
     // Allocate one common basename for the whole set. Publish .001 last so a
     // reader cannot open an incomplete set. Roll back only files we just moved.
     func publishParts(of output: URL, as target: URL) throws -> URL {

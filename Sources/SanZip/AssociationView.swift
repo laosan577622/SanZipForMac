@@ -8,7 +8,7 @@ struct AssociationView: View {
         VStack(alignment: .leading, spacing: 12) {
             Picker("从访达打开后", selection: $extractOnOpen) {
                 Text("预览内容").tag(false)
-                Text("解压到同名文件夹").tag(true)
+                Text("直接解压").tag(true)
             }.pickerStyle(.segmented)
             Divider()
             HStack {
