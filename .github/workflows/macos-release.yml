@@ -1,0 +1,104 @@
+name: 发布 SanZip
+
+on:
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: ${{ !github.event.deleted && contains(join(github.event.commits.*.message), '-build') }}
+    runs-on: ubuntu-latest
+    outputs:
+      releases: ${{ steps.scan.outputs.releases }}
+    steps:
+      - name: 从每条提交信息提取标签
+        id: scan
+        shell: python
+        run: |
+          import json, os, subprocess
+
+          with open(os.environ["GITHUB_EVENT_PATH"]) as event:
+              commits = json.load(event)["commits"]
+          releases = []
+          for commit in commits:
+              message = commit["message"]
+              if "-build" not in message:
+                  continue
+              tag = message.replace("-build", "").strip()
+              sha = commit["id"]
+              if not tag or tag.startswith("-") or subprocess.run(
+                  ["git", "check-ref-format", f"refs/tags/{tag}"]
+              ).returncode:
+                  print(f"::warning::跳过 {sha}，去掉 -build 后必须是有效的 Git 标签，例如 v1.0.0。")
+                  continue
+              releases.append({"sha": sha, "tag": tag})
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("releases=" + json.dumps(releases), file=output)
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.releases != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ${{ fromJSON(needs.plan.outputs.releases) }}
+        runner: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.release.sha }}
+          persist-credentials: false
+      - name: 构建、签名并打包 SanZip.app
+        run: swift Build.swift
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SanZip-${{ matrix.release.sha }}-${{ matrix.runner }}
+          path: dist/SanZip-*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.releases != '[]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ${{ fromJSON(needs.plan.outputs.releases) }}
+    concurrency: release-${{ matrix.release.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: SanZip-${{ matrix.release.sha }}-*
+          merge-multiple: true
+          path: dist
+      - name: 发布两个架构的应用
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ matrix.release.tag }}
+          SHA: ${{ matrix.release.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=(dist/SanZip-*-arm64.zip dist/SanZip-*-x86_64.zip)
+          for package in "${packages[@]}"; do
+            test -s "$package" || { echo "::error::缺少构建产物 $package"; exit 1; }
+          done
+
+          # 已存在的标签不能指向另一条提交。
+          encoded=$(jq -rn --arg tag "$TAG" '$tag | @uri')
+          existing=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$encoded" |
+            jq -r --arg ref "refs/tags/$TAG" '.[] | select(.ref == $ref) | .object.sha')
+          if [[ -n "$existing" && "$existing" != "$SHA" ]]; then
+            echo "::error::标签已被占用，请使用新标签。"
+            exit 1
+          fi
+          gh release create "$TAG" "${packages[@]}" --target "$SHA" --title "$TAG" --generate-notes
