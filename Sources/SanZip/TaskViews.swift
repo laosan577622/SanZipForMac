@@ -233,7 +233,7 @@ struct Preferences: View {
                 Button("清空记录") { model.clearHistory() }.disabled(model.history.isEmpty)
             }
             Section("关于") {
-                LabeledContent("SanZip 1.0", value: "老三 · www.577622.xyz")
+                LabeledContent(appTitle, value: "老三 · www.577622.xyz")
                 LabeledContent("GPL-3.0 许可，不提供任何担保") {
                     Button("查看许可") { openLicense("SanZip-License") }
                         .accessibilityLabel("查看 SanZip 许可")
@@ -244,6 +244,11 @@ struct Preferences: View {
                 }
             }
         }.formStyle(.grouped)
+    }
+
+    private var appTitle: String {
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return "SanZip" }
+        return "SanZip \(version)"
     }
 
     private func openLicense(_ name: String) {

@@ -78,6 +78,26 @@ func buildIcon() throws {
     guard process.terminationStatus == 0 else { throw BuildError("无法生成应用图标") }
 }
 
+// Only use numeric version tags in the macOS bundle and installer filename.
+// Other valid Git tags still publish with the version from Info.plist.
+func prepareVersion(in contents: URL) throws -> String {
+    let url = contents.appendingPathComponent("Info.plist")
+    let data = try Data(contentsOf: url)
+    guard var info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+          let version = info["CFBundleShortVersionString"] as? String else {
+        throw BuildError("Info.plist 缺少应用版本号")
+    }
+    guard let tag = ProcessInfo.processInfo.environment["SANZIP_RELEASE_TAG"],
+          tag.range(of: #"^v?[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil else { return version }
+    let taggedVersion = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+    if taggedVersion != version {
+        info["CFBundleShortVersionString"] = taggedVersion
+        let updated = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        try updated.write(to: url, options: .atomic)
+    }
+    return taggedVersion
+}
+
 func bundle() throws {
     let args = ["build", "-c", configuration]
     try run("swift", args + ["--product", "SanZip"])
@@ -85,7 +105,8 @@ func bundle() throws {
     let products = URL(fileURLWithPath: String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
     let dist = root.appendingPathComponent("dist")
     let staging = dist.appendingPathComponent(".pack-" + UUID().uuidString)
-    let app = staging.appendingPathComponent("SanZip.app")
+    let payload = staging.appendingPathComponent("payload", isDirectory: true)
+    let app = payload.appendingPathComponent("SanZip.app")
     let contents = app.appendingPathComponent("Contents")
     defer { try? fm.removeItem(at: staging) }
     for folder in ["MacOS", "Helpers", "Resources"] {
@@ -99,6 +120,7 @@ func bundle() throws {
                            (vendor.appendingPathComponent("SanZip.icns"), "Resources/SanZip.icns")] {
         try fm.copyItem(at: source, to: contents.appendingPathComponent(name))
     }
+    let version = try prepareVersion(in: contents)
     let signing = ["--force", "--sign", "-", "--timestamp=none"]
     try run("codesign", signing + [contents.appendingPathComponent("Helpers/7zz").path])
     try run("codesign", signing + [app.path])
@@ -118,11 +140,16 @@ func bundle() throws {
         #else
         let arch = "x86_64"
         #endif
-        let zip = staging.appendingPathComponent("SanZip-1.0-\(arch).zip")
-        try run("ditto", ["-c", "-k", "--norsrc", "--keepParent", app.path, zip.path])
-        try publish(zip)
+        try fm.createSymbolicLink(at: payload.appendingPathComponent("Applications"),
+                                  withDestinationURL: URL(fileURLWithPath: "/Applications", isDirectory: true))
+        let image = staging.appendingPathComponent("SanZip-\(version)-\(arch).dmg")
+        try run("hdiutil", ["create", "-volname", "SanZip", "-fs", "HFS+",
+                            "-srcfolder", payload.path, "-format", "UDZO", image.path])
+        try run("hdiutil", ["verify", image.path])
+        try publish(image)
+    } else {
+        try publish(app)
     }
-    try publish(app)
 }
 
 do {

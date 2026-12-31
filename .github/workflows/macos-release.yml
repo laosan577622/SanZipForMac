@@ -51,12 +51,14 @@ jobs:
         with:
           ref: ${{ matrix.release.sha }}
           persist-credentials: false
-      - name: 构建、签名并打包 Apple 芯片版 SanZip.app
+      - name: 构建并校验 Apple 芯片版 DMG 安装镜像
+        env:
+          SANZIP_RELEASE_TAG: ${{ matrix.release.tag }}
         run: swift Build.swift
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SanZip-${{ matrix.release.sha }}
-          path: dist/SanZip-*-arm64.zip
+          path: dist/SanZip-*-arm64.dmg
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -77,7 +79,7 @@ jobs:
         with:
           name: SanZip-${{ matrix.release.sha }}
           path: dist
-      - name: 发布 Apple 芯片版应用
+      - name: 发布 Apple 芯片版 DMG 安装镜像
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -96,4 +98,5 @@ jobs:
             echo "::error::标签已被占用，请使用新标签。"
             exit 1
           fi
-          gh release create "$TAG" dist/SanZip-*-arm64.zip --target "$SHA" --title "$TAG" --generate-notes
+          gh release create "$TAG" dist/SanZip-*-arm64.dmg --target "$SHA" --title "$TAG" --generate-notes \
+            --notes "适用于 Apple 芯片的 Mac（macOS 26 或更高版本）。打开 DMG，将 SanZip 拖入“应用程序”文件夹。"

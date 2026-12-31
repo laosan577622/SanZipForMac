@@ -8,7 +8,7 @@
 
 使用 SwiftUI 与 Liquid Glass 构建，内置 7-Zip 引擎，无需安装其他依赖。
 
-![版本](https://img.shields.io/badge/版本-1.0-1798FF) ![平台](https://img.shields.io/badge/macOS-26%2B-0665EC?logo=apple&logoColor=white) ![Swift](https://img.shields.io/badge/Swift-6.2%2B-F05138?logo=swift&logoColor=white) ![架构](https://img.shields.io/badge/架构-arm64%20%7C%20x86__64-41BADF) ![引擎](https://img.shields.io/badge/7--Zip-26.07-1762AD) [![许可证](https://img.shields.io/badge/许可证-GPL--3.0-2EA44F)](LICENSE)
+![版本](https://img.shields.io/badge/版本-1.0.1-1798FF) ![平台](https://img.shields.io/badge/macOS-26%2B-0665EC?logo=apple&logoColor=white) ![Swift](https://img.shields.io/badge/Swift-6.2%2B-F05138?logo=swift&logoColor=white) ![架构](https://img.shields.io/badge/架构-arm64%20%7C%20x86__64-41BADF) ![引擎](https://img.shields.io/badge/7--Zip-26.07-1762AD) [![许可证](https://img.shields.io/badge/许可证-GPL--3.0-2EA44F)](LICENSE)
 
 [功能特性](#功能特性) · [安装](#安装) · [使用指南](#使用指南) · [安全设计](#安全设计) · [从源码构建](#从源码构建) · [常见问题](#常见问题) · [参与贡献](#参与贡献)
 
@@ -65,7 +65,7 @@ ISO、JAR、APK、DEB、RPM 及 `.001` 分卷等文件也可以尝试打开，�
 
 **系统要求**：macOS 26 或更高版本，Apple 芯片或 Intel 处理器。
 
-Apple 芯片用户可在 [Releases](https://github.com/laosan577622/SanZipForMac/releases) 中下载 `arm64` ZIP 包，解压后将 `SanZip.app` 拖入“应用程序”文件夹。Intel 用户请从源码构建。
+Apple 芯片用户可在 [Releases](https://github.com/laosan577622/SanZipForMac/releases) 中下载 `SanZip-1.0.1-arm64.dmg`。双击打开镜像，把 `SanZip.app` 拖到镜像中的“应用程序”快捷方式，再推出镜像。Intel 用户请从源码构建。
 
 ```bash
 git clone https://github.com/laosan577622/SanZipForMac.git
@@ -75,7 +75,7 @@ git clone https://github.com/laosan577622/SanZipForMac.git
 cd SanZipForMac && swift Build.swift
 ```
 
-构建完成后，将 `dist/SanZip.app` 拖入“应用程序”文件夹并启动一次，系统随后会注册访达服务和文件关联。工具链要求见[从源码构建](#从源码构建)。
+构建完成后，打开 `dist/` 下对应架构的 DMG，按上述方式安装。从“应用程序”启动一次 SanZip，系统随后会注册访达服务和文件关联。工具链要求见[从源码构建](#从源码构建)。
 
 ## 使用指南
 
@@ -179,8 +179,8 @@ ZIP 密码仅支持英文字母、数字、空格和半角符号。如需使用�
 
 | 命令 | 用途 |
 | --- | --- |
-| `swift Build.swift` | 构建发布版，生成 `dist/SanZip.app` 和对应架构的 ZIP 包 |
-| `swift Build.swift --debug` | 构建调试版应用 |
+| `swift Build.swift` | 构建、签名并校验发布版，生成 `dist/SanZip-<版本>-<架构>.dmg` |
+| `swift Build.swift --debug` | 构建调试版应用 `dist/SanZip.app` |
 | `swift Build.swift --engine` | 仅准备 7-Zip 引擎 |
 | `swift Build.swift --icon` | 准备引擎并生成应用图标 |
 
@@ -191,7 +191,7 @@ ZIP 密码仅支持英文字母、数字、空格和半角符号。如需使用�
 
 ### 自动发布
 
-向任意分支推送时，[GitHub Actions](.github/workflows/macos-release.yml) 会逐条检查本次推送的提交信息。例如 `v1.0.0 -build` 和 `v1.0.0-build` 都会以 `v1.0.0` 为标签，构建对应提交并发布 Release。自动发布仅打包 Apple 芯片版（`arm64`）。
+向任意分支推送时，[GitHub Actions](.github/workflows/macos-release.yml) 会逐条检查本次推送的提交信息。例如 `v1.0.0 -build` 和 `v1.0.0-build` 都会以 `v1.0.0` 为标签，构建对应提交并发布 Release。自动发布仅上传 Apple 芯片版 DMG（`arm64`）。形如 `v1.0.1` 或 `1.0.1` 的标签会同步到镜像文件名与应用版本号，其他标签沿用 `Resources/Info.plist` 中的版本号。
 
 标签取自完整提交信息，移除 `-build` 后去掉首尾空白。请使用未占用的合法 Git 标签。若剩余内容为空、含空格或换行等非法字符，工作流会警告并跳过该提交。
 
