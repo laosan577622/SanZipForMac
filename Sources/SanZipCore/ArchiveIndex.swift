@@ -3,7 +3,7 @@ import Foundation
 public struct ArchiveItem: Sendable, Identifiable, Hashable {
     public let path: String
     public let isFolder: Bool
-    public let size: Int64
+    public let size: Int64?
     public let modified: String
     public let encrypted: Bool
     public var id: String { path }
@@ -15,7 +15,7 @@ public struct ArchiveIndex: Sendable {
     public let url: URL
     public let items: [ArchiveItem]
     public let fileCount: Int
-    public let totalBytes: Int64
+    public let totalBytes: Int64?
     public let encrypted: Bool
     private let children: [String: [ArchiveItem]]
     private let sourcePaths: [String: String]
@@ -38,6 +38,7 @@ public struct ArchiveIndex: Sendable {
         var byPath = [String: ArchiveItem]()
         var paths = [String: String]()
         var sizes = [String: Int64]()
+        var unknownSizes = Set<String>()
         var count = 0
         var total: Int64 = 0
         var locked = false
@@ -58,18 +59,24 @@ public struct ArchiveIndex: Sendable {
             let path = parts.joined(separator: "/")
             let folder = fields["Folder"] == "+" || fields["Attributes"]?.hasPrefix("D") == true ||
                 fields["Mode"]?.hasPrefix("d") == true || original.hasSuffix("/")
-            let size = max(0, Int64(fields["Size"] ?? "") ?? 0)
+            // Some streams (BZip2, Zstandard) omit the unpacked size until decoded.
+            let size = Int64(fields["Size"] ?? "").map { max(0, $0) }
             let encrypted = fields["Encrypted"] == "+"
             locked = locked || encrypted
             if !folder {
                 count += 1
-                guard total <= Int64.max - size else { throw ArchiveError.message("压缩包报告的文件大小异常。") }
-                total += size
+                if let size {
+                    guard total <= Int64.max - size else { throw ArchiveError.message("压缩包报告的文件大小异常。") }
+                    total += size
+                } else { unknownSizes.insert("") }
             }
             var parent = ""
             for part in parts.dropLast() {
                 parent = parent.isEmpty ? String(part) : parent + "/" + part
-                if !folder { sizes[parent, default: 0] += size }
+                if !folder {
+                    if let size { sizes[parent, default: 0] += size }
+                    else { unknownSizes.insert(parent) }
+                }
                 if paths[parent] == nil { paths[parent] = (original.hasPrefix("./") ? "./" : "") + parent }
                 if byPath[parent] == nil {
                     byPath[parent] = ArchiveItem(path: parent, isFolder: true, size: 0, modified: "", encrypted: false)
@@ -90,7 +97,7 @@ public struct ArchiveIndex: Sendable {
         try finishItem()
         let all = byPath.values.map { item in
             guard item.isFolder else { return item }
-            return ArchiveItem(path: item.path, isFolder: true, size: sizes[item.path] ?? 0,
+            return ArchiveItem(path: item.path, isFolder: true, size: unknownSizes.contains(item.path) ? nil : (sizes[item.path] ?? 0),
                                modified: item.modified, encrypted: item.encrypted)
         }.sorted {
             if $0.isFolder != $1.isFolder { return $0.isFolder }
@@ -101,7 +108,7 @@ public struct ArchiveIndex: Sendable {
         children = Dictionary(grouping: all, by: \.parent)
         sourcePaths = paths
         fileCount = count
-        totalBytes = total
+        totalBytes = unknownSizes.isEmpty ? total : nil
         self.encrypted = locked
     }
 }

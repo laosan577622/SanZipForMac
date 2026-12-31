@@ -158,7 +158,7 @@ struct ArchiveBrowser: View {
             }
             entries
             HStack(spacing: 12) {
-                Text("\(index.fileCount) 个文件 · \(byteLabel(index.totalBytes))")
+                Text("\(index.fileCount) 个文件" + (index.totalBytes.map { " · " + byteLabel($0) } ?? ""))
                     .foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 if !model.selection.isEmpty {
@@ -193,7 +193,7 @@ struct ArchiveBrowser: View {
                 }.padding(.vertical, 4).help(item.path)
             }.width(min: 210, ideal: 360)
             TableColumn("大小") { item in
-                Text(byteLabel(item.size)).foregroundStyle(.secondary).monospacedDigit()
+                Text(item.size.map(byteLabel) ?? "大小未知").foregroundStyle(.secondary).monospacedDigit()
             }.width(100)
             TableColumn("修改时间") { item in
                 Text(item.modified).foregroundStyle(.secondary).monospacedDigit()

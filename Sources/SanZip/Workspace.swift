@@ -80,10 +80,9 @@ struct InputFile: Identifiable, Hashable {
 @MainActor @Observable
 final class Workspace {
     static let shared = Workspace()
-    private static let archiveTypes: Set<String> = [
-        "7z", "zip", "rar", "tar", "gz", "bz2", "bzip2", "xz", "tgz", "tbz", "tbz2", "txz", "zst",
-        "lzma", "lz", "cab", "iso", "wim", "ar", "xar", "jar", "apk", "deb", "rpm", "cpio", "001"
-    ]
+    private static let archiveTypes = ArchiveType.openExtensions.union([
+        "bzip2", "iso", "ar", "jar", "apk", "deb", "rpm", "001"
+    ])
     private let engine = SevenZip()
     private let defaults = UserDefaults.standard
     private var task: Task<Void, Never>?
