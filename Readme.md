@@ -252,7 +252,9 @@ SanZip 的源代码采用 [GNU 通用公共许可证第 3 版（GPL-3.0）](LICE
 
 内置的 7-Zip 引擎是独立程序，不在此范围内，适用其自身的许可条款。
 
-SanZip 通过独立进程调用 [7-Zip 26.07](https://github.com/ip7z/7zip/releases/tag/26.07)，版权归 Igor Pavlov 及相关贡献者所有。7-Zip 主要采用 GNU LGPL 2.1 或更高版本，部分代码适用 BSD 许可和 unRAR 限制。完整条款见应用内的“设置 → 通用 → 查看许可”，对应源代码见 [ip7z/7zip](https://github.com/ip7z/7zip/tree/26.07)。
+SanZip 通过独立进程调用 [7-Zip 26.07](https://github.com/ip7z/7zip/releases/tag/26.07)，版权归 Igor Pavlov 及相关贡献者所有。7-Zip 主要采用 GNU LGPL 2.1 或更高版本，部分代码适用 BSD 许可和 unRAR 限制。对应源代码见 [ip7z/7zip](https://github.com/ip7z/7zip/tree/26.07)。
+
+两份许可的完整条款均随应用附带，可在“设置 → 通用 → 关于”中查看。
 
 ---
 
