@@ -82,7 +82,7 @@ struct InputFile: Identifiable, Hashable {
 final class Workspace {
     static let shared = Workspace()
     private static let archiveTypes = ArchiveType.openExtensions.union([
-        "bzip2", "iso", "ar", "jar", "apk", "deb", "rpm", "001"
+        "gzip", "bz", "bzip2", "zstd", "tzst", "iso", "ar", "jar", "apk", "deb", "rpm", "001"
     ])
     private let engine = SevenZip()
     private let defaults = UserDefaults.standard
@@ -257,7 +257,7 @@ final class Workspace {
         panel.canCreateDirectories = true
         panel.directoryURL = archive.url.deletingLastPathComponent()
         panel.prompt = "解压"
-        panel.message = "将在所选位置新建「\(archive.url.deletingPathExtension().lastPathComponent)」文件夹。重名时自动编号。"
+        panel.message = "将在所选位置新建「\(archive.extractionFolderName)」文件夹。重名时自动编号。"
         present(panel) { [self] in
             if let url = panel.url { run(.extract(url, paths)) }
         }
@@ -331,10 +331,7 @@ final class Workspace {
                         retry = .extractHere(files)
                         job = retry
                         progress = nil
-                        let index = try await engine.inspect(url, password: triedKey)
-                        if index.encrypted && triedKey == nil { throw ArchiveError.needsPassword }
-                        let output = try await engine.extract(index, to: url.deletingLastPathComponent(),
-                                                              password: triedKey, progress: update)
+                        let (index, output) = try await engine.extractHere(url, password: triedKey, progress: update)
                         archive = index
                         archivePassword = triedKey
                         files = files.dropFirst()

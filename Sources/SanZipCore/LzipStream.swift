@@ -2,9 +2,9 @@ import Foundation
 import SystemArchive
 
 // 7zz doesn't recognize the LZIP wrapper. Let macOS decode just this stream,
-// using a caller-owned file handle so the decoder never chooses an output path.
+// using a caller-provided writer so the decoder never chooses an output path.
 enum LzipStream {
-    static func read(_ url: URL, headerOnly: Bool = false, output: FileHandle? = nil,
+    static func read(_ url: URL, headerOnly: Bool = false, output: StreamWriter? = nil,
                      progress: ProgressHandler = { _ in }) throws {
         try Task.checkCancellation()
         guard let reader = archive_read_new() else { throw ArchiveError.message("无法初始化 LZIP 解码器。") }
@@ -27,7 +27,7 @@ enum LzipStream {
             let count = buffer.withUnsafeMutableBytes { archive_read_data(reader, $0.baseAddress, $0.count) }
             guard count >= 0 else { throw ArchiveError.message("LZIP 数据校验失败。") }
             if count == 0 { break }
-            try output?.write(contentsOf: buffer.prefix(count))
+            try output?(buffer.prefix(count))
             if total > 0 {
                 let next = min(99, Int(Double(archive_filter_bytes(reader, -1)) * 100 / Double(total)))
                 if next > percent { percent = next; progress(Double(next) / 100) }

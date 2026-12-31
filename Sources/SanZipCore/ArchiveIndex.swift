@@ -1,5 +1,36 @@
 import Foundation
 
+// Only named TAR wrappers are transparent. A standalone .gz or a ZIP containing
+// another archive must keep its own entries and extraction semantics.
+struct CompressedTar {
+    let codec: String
+    let name: String
+
+    init?(_ url: URL) {
+        let ext = url.pathExtension.lowercased()
+        let stem = url.deletingPathExtension()
+        switch ext {
+        case "tgz": codec = "gzip"
+        case "tbz", "tbz2": codec = "bzip2"
+        case "txz": codec = "xz"
+        case "tzst": codec = "zstd"
+        default:
+            guard stem.pathExtension.lowercased() == "tar" else { return nil }
+            switch ext {
+            case "gz", "gzip": codec = "gzip"
+            case "bz", "bz2", "bzip2": codec = "bzip2"
+            case "xz", "lzma": codec = ext
+            case "zst", "zstd": codec = "zstd"
+            case "lz": codec = "lzip"
+            default: return nil
+            }
+            name = stem.deletingPathExtension().lastPathComponent
+            return
+        }
+        name = stem.lastPathComponent
+    }
+}
+
 public struct ArchiveItem: Sendable, Identifiable, Hashable {
     public let path: String
     public let isFolder: Bool
@@ -20,6 +51,11 @@ public struct ArchiveIndex: Sendable {
     private let children: [String: [ArchiveItem]]
     private let sourcePaths: [String: String]
     private let singleStream: Bool
+
+    public var extractionFolderName: String {
+        let name = CompressedTar(url)?.name ?? url.deletingPathExtension().lastPathComponent
+        return ["", ".", ".."].contains(name) ? "解压文件" : name
+    }
 
     public func contents(in folder: String) -> [ArchiveItem] { children[folder] ?? [] }
 
@@ -45,8 +81,7 @@ public struct ArchiveIndex: Sendable {
         var total: Int64 = 0
         var locked = false
         var unnamedStream = false
-        let tarStream = ["tgz", "tbz", "tbz2", "txz"].contains(url.pathExtension.lowercased())
-        let streamName = url.deletingPathExtension().lastPathComponent + (tarStream ? ".tar" : "")
+        let streamName = url.deletingPathExtension().lastPathComponent
         var fields = [String: String]()
 
         func finishItem() throws {

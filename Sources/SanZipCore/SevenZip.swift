@@ -14,6 +14,7 @@ public enum ArchiveError: LocalizedError, Equatable, Sendable {
 }
 
 public typealias ProgressHandler = @Sendable (Double) -> Void
+typealias StreamWriter = @Sendable (Data) throws -> Void
 
 // A task owns exactly one child. Serializing launch and cancellation closes the
 // race between the last cancellation check and Process.run().
@@ -35,7 +36,7 @@ private final class Child: @unchecked Sendable {
     }
 
     func execute(binary: URL, arguments: [String], directory: URL, writable: URL?,
-                 input: Data, listing: Bool, progress: ProgressHandler) throws -> String {
+                 input: Data, listing: Bool, stream: StreamWriter?, progress: ProgressHandler) throws -> String {
         let output = Pipe()
         let stdin = Pipe()
         // The bounded input fits in an empty kernel pipe. It never appears in argv.
@@ -63,16 +64,28 @@ private final class Child: @unchecked Sendable {
             process.environment = ["LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "PATH": "/usr/bin:/bin"]
             process.currentDirectoryURL = directory
             process.standardOutput = output
-            process.standardError = output
+            // Never mix diagnostic text with a binary stream.
+            process.standardError = stream == nil ? output : FileHandle.nullDevice
             process.standardInput = stdin.fileHandleForReading
             try process.run()
         }
         var data = Data()
         var overflow = false
+        var writeError: Error?
         var previous = -1
         while true {
             let block = output.fileHandleForReading.availableData
             if block.isEmpty { break }
+            if let stream {
+                do {
+                    try stream(block)
+                } catch {
+                    writeError = error
+                    cancel()
+                    break
+                }
+                continue
+            }
             data.append(block)
             if listing {
                 if data.count > 64 * 1024 * 1024 {
@@ -95,10 +108,14 @@ private final class Child: @unchecked Sendable {
             }
         }
         process.waitUntilExit()
+        if let writeError { throw writeError }
         if overflow { throw ArchiveError.message("压缩包目录过大，无法完整预览。") }
         if lock.withLock({ cancelled }) { throw CancellationError() }
         let result = String(decoding: data, as: UTF8.self)
         guard process.terminationStatus == 0 else {
+            if stream != nil {
+                throw ArchiveError.message("无法解开 TAR 外层压缩，请检查格式和文件完整性。")
+            }
             let lower = result.lowercased()
             if lower.contains("wrong password") || lower.contains("enter password") ||
                lower.contains("encrypted archive") || lower.contains("password is incorrect") {
@@ -106,6 +123,12 @@ private final class Child: @unchecked Sendable {
             }
             if lower.contains("no space left") {
                 throw ArchiveError.message("磁盘空间不足，请换一个位置或清理磁盘。")
+            }
+            if lower.contains("dangerous link path") {
+                throw ArchiveError.message("已停止解压，压缩包中包含不安全的链接。")
+            }
+            if listing && arguments.contains("-ttar") {
+                throw ArchiveError.message("无法读取内层 TAR 目录，请检查文件是否完整、格式是否正确。")
             }
             if lower.contains("can not open the file as") || lower.contains("is not archive") {
                 throw ArchiveError.message("无法打开压缩包，请检查格式、分卷是否齐全或文件是否损坏。")
@@ -135,13 +158,18 @@ public struct SevenZip: Sendable {
 
     @discardableResult
     func invoke(_ command: String, _ arguments: [String], in directory: URL,
-                writable: URL? = nil, password: String?, progress: @escaping ProgressHandler) async throws -> String {
+                writable: URL? = nil, password: String?, stream: StreamWriter? = nil,
+                progress: @escaping ProgressHandler) async throws -> String {
         guard FileManager.default.isExecutableFile(atPath: binary.path) else {
             throw ArchiveError.message("找不到 7-Zip 引擎，请重新构建或安装 SanZip。")
         }
         let listing = command == "l"
-        var flags = [command, "-sccUTF-8", "-scsUTF-8", "-spd", "-y", "-bse1"]
-        flags += listing ? ["-slt", "-ba", "-bd"] : ["-bsp1", "-bb0"]
+        var flags = [command, "-sccUTF-8", "-scsUTF-8", "-spd", "-y"]
+        if stream != nil {
+            flags += ["-so", "-bso0", "-bse2", "-bsp0"]
+        } else {
+            flags += ["-bse1"] + (listing ? ["-slt", "-ba", "-bd"] : ["-bsp1", "-bb0"])
+        }
         var input = Data()
         if let password, !password.isEmpty {
             guard password.utf8.count <= 512, !password.contains(where: \.isNewline), !password.utf8.contains(0) else {
@@ -160,7 +188,8 @@ public struct SevenZip: Sendable {
                 DispatchQueue.global(qos: .userInitiated).async {
                     continuation.resume(with: Result {
                         try child.execute(binary: binary, arguments: args, directory: directory,
-                                          writable: writable, input: passwordInput, listing: listing, progress: progress)
+                                          writable: writable, input: passwordInput, listing: listing,
+                                          stream: stream, progress: progress)
                     })
                 }
             }

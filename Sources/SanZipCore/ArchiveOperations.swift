@@ -72,24 +72,77 @@ private struct StagingArea {
     }
 }
 
+private struct ArchiveReader {
+    let source: URL
+    var tar: URL?
+
+    var directory: URL { (tar ?? source).deletingLastPathComponent() }
+    var isStandaloneLzip: Bool { tar == nil && source.pathExtension.lowercased() == "lz" }
+    var arguments: [String] {
+        if let tar { return ["-ttar", "--", tar.path] }
+        return ["--", source.path]
+    }
+}
+
 extension SevenZip {
-    public func inspect(_ archive: URL, password: String? = nil) async throws -> ArchiveIndex {
-        if archive.pathExtension.lowercased() == "lz" {
-            try LzipStream.read(archive, headerOnly: true)
-            return try ArchiveIndex(url: archive, listing: "Size = \n")
+    // Use a seekable TAR so the same parser, path checks and selection rules
+    // apply as for a plain .tar. No filename from the outer header is used.
+    private func withReader<T>(for url: URL, _ operation: (ArchiveReader) async throws -> T) async throws -> T {
+        guard let wrapper = CompressedTar(url) else {
+            return try await operation(ArchiveReader(source: url))
         }
-        let text = try await invoke("l", ["--", archive.path], in: archive.deletingLastPathComponent(),
-                                    password: password, progress: { _ in })
+        let temporary = try StagingArea(at: FileManager.default.temporaryDirectory)
+        defer { temporary.dispose() }
+        let tar = temporary.root.appendingPathComponent("contents.tar")
+        try await unwrap(url, codec: wrapper.codec, to: tar)
         try Task.checkCancellation()
-        return try ArchiveIndex(url: archive, listing: text)
+        return try await operation(ArchiveReader(source: url, tar: tar))
+    }
+
+    private func unwrap(_ source: URL, codec: String, to tar: URL) async throws {
+        try Task.checkCancellation()
+        try Data().write(to: tar, options: .withoutOverwriting)
+        let file = try FileHandle(forWritingTo: tar)
+        defer { try? file.close() }
+        // Opening a compressed TAR can itself consume disk space. Bound actual
+        // output, not the untrusted size in the header, and leave space for macOS.
+        let available = try tar.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+        let limit = available.map { UInt64(max(0, $0 - 256 * 1024 * 1024)) }
+        let write: StreamWriter = { data in
+            if let limit, try file.offset() + UInt64(data.count) > limit {
+                throw ArchiveError.message("临时磁盘空间不足，无法展开 TAR 压缩包。")
+            }
+            try file.write(contentsOf: data)
+        }
+        if codec == "lzip" {
+            try LzipStream.read(source, output: write)
+        } else {
+            try await invoke("x", ["-t" + codec, "--", source.path], in: source.deletingLastPathComponent(),
+                             password: nil, stream: write, progress: { _ in })
+        }
+    }
+
+    public func inspect(_ archive: URL, password: String? = nil) async throws -> ArchiveIndex {
+        try await withReader(for: archive) { try await inspect($0, password: password) }
+    }
+
+    private func inspect(_ reader: ArchiveReader, password: String?) async throws -> ArchiveIndex {
+        if reader.isStandaloneLzip {
+            try LzipStream.read(reader.source, headerOnly: true)
+            return try ArchiveIndex(url: reader.source, listing: "Size = \n")
+        }
+        let text = try await invoke("l", reader.arguments, in: reader.directory, password: password, progress: { _ in })
+        try Task.checkCancellation()
+        return try ArchiveIndex(url: reader.source, listing: text)
     }
 
     public func verify(_ archive: URL, password: String? = nil, progress: @escaping ProgressHandler = { _ in }) async throws {
-        if archive.pathExtension.lowercased() == "lz" {
-            return try LzipStream.read(archive, progress: progress)
+        try await withReader(for: archive) { reader in
+            if reader.isStandaloneLzip {
+                return try LzipStream.read(archive, progress: progress)
+            }
+            try await invoke("t", reader.arguments, in: reader.directory, password: password, progress: progress)
         }
-        try await invoke("t", ["--", archive.path], in: archive.deletingLastPathComponent(),
-                         password: password, progress: progress)
     }
 
     public func create(_ sources: [URL], at destination: URL, format: ArchiveFormat, level: CompressionLevel,
@@ -127,11 +180,31 @@ extension SevenZip {
 
     public func extract(_ archive: ArchiveIndex, to parent: URL, selection: Set<String> = [],
                         password: String? = nil, progress: @escaping ProgressHandler = { _ in }) async throws -> URL {
+        try await withReader(for: archive.url) { reader in
+            try await extract(archive, reading: reader, to: parent, selection: selection, password: password, progress: progress)
+        }
+    }
+
+    // A Finder operation lists and extracts the same payload in one pass.
+    public func extractHere(_ url: URL, password: String? = nil,
+                            progress: @escaping ProgressHandler = { _ in }) async throws -> (ArchiveIndex, URL) {
+        try await withReader(for: url) { reader in
+            let index = try await inspect(reader, password: password)
+            if index.encrypted && password == nil { throw ArchiveError.needsPassword }
+            let result = try await extract(index, reading: reader, to: url.deletingLastPathComponent(),
+                                           selection: [], password: password, progress: progress)
+            return (index, result)
+        }
+    }
+
+    private func extract(_ archive: ArchiveIndex, reading reader: ArchiveReader, to parent: URL,
+                         selection: Set<String>, password: String?, progress: @escaping ProgressHandler) async throws -> URL {
+        try Task.checkCancellation()
         let stage = try StagingArea(at: parent)
         defer { stage.dispose() }
         try FileManager.default.createDirectory(at: stage.folder, withIntermediateDirectories: false)
         let names = try archive.filterPaths(selection)
-        if archive.url.pathExtension.lowercased() == "lz" {
+        if reader.isStandaloneLzip {
             guard let name = archive.items.first?.name, !["", ".", ".."].contains(name) else {
                 throw ArchiveError.message("LZIP 输出文件名无效。")
             }
@@ -139,11 +212,11 @@ extension SevenZip {
             try Data().write(to: target, options: .withoutOverwriting)
             let output = try FileHandle(forWritingTo: target)
             defer { try? output.close() }
-            try LzipStream.read(archive.url, output: output, progress: progress)
+            try LzipStream.read(archive.url, output: { try output.write(contentsOf: $0) }, progress: progress)
             try output.synchronize()
         } else {
             let filter = try stage.filter(names)
-            let args = ["-o" + stage.folder.path, "-aou", "-ssc"] + filter + ["--", archive.url.path]
+            let args = ["-o" + stage.folder.path, "-aou", "-ssc"] + filter + reader.arguments
             try await invoke("x", args, in: stage.root, writable: stage.folder, password: password, progress: progress)
         }
         try Task.checkCancellation()
@@ -151,9 +224,7 @@ extension SevenZip {
         if itemCount == 0 && !archive.items.isEmpty {
             throw ArchiveError.message("没有解压出匹配的文件，请重新打开压缩包。")
         }
-        let name = archive.url.deletingPathExtension().lastPathComponent
-        let safeName = ["", ".", ".."].contains(name) ? "解压文件" : name
-        let target = parent.appendingPathComponent(safeName, isDirectory: true)
+        let target = parent.appendingPathComponent(archive.extractionFolderName, isDirectory: true)
         return try stage.publish(stage.folder, as: target, directory: true)
     }
 
