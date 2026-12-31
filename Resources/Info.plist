@@ -151,6 +151,72 @@
                 <string>application/vnd.rar</string>
             </dict>
         </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>org.gnu.gnu-zip-tar-archive</string>
+            <key>UTTypeConformsTo</key><array><string>public.archive</string><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>tgz</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>org.tukaani.xz-archive</string>
+            <key>UTTypeConformsTo</key><array><string>public.archive</string><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>xz</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>org.tukaani.tar-xz-archive</string>
+            <key>UTTypeConformsTo</key><array><string>public.archive</string><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>txz</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>public.tar-bzip2-archive</string>
+            <key>UTTypeConformsTo</key><array><string>public.archive</string><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>tbz</string><string>tbz2</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.facebook.zstandard-archive</string>
+            <key>UTTypeConformsTo</key><array><string>public.archive</string><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>zst</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>org.tukaani.lzma-archive</string>
+            <key>UTTypeConformsTo</key><array><string>public.archive</string><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>lzma</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>public.lzip-archive</string>
+            <key>UTTypeConformsTo</key><array><string>public.archive</string><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>lz</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.microsoft.cab</string>
+            <key>UTTypeConformsTo</key><array><string>public.archive</string><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>cab</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.microsoft.wim-archive</string>
+            <key>UTTypeConformsTo</key><array><string>public.archive</string><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>wim</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>public.cpio-archive</string>
+            <key>UTTypeConformsTo</key><array><string>public.archive</string><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>cpio</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.apple.xar-archive</string>
+            <key>UTTypeConformsTo</key><array><string>public.archive</string><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>xar</string></array></dict>
+        </dict>
     </array>
 </dict>
 </plist>

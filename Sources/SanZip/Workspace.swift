@@ -57,6 +57,7 @@ enum Setting {
     static let level = "compressionLevel"
     static let history = "keepHistory"
     static let reveal = "revealOutput"
+    static let extractOnOpen = "extractOnFinderOpen"
     static let records = "recentRecords"
 }
 
@@ -176,16 +177,35 @@ final class Workspace {
         } else if panel.runModal() == .OK { accept() }
     }
 
-    func accept(_ urls: [URL]) {
+    func accept(_ urls: [URL], fromFinder: Bool = false) {
         guard !busy, passwordRequest == nil else {
             errorMessage = "请先完成或取消当前操作。"
             return
         }
         let files = urls.filter(\.isFileURL)
         guard !files.isEmpty else { return }
-        if screen != .compose, files.count == 1, let first = files.first,
-           Self.archiveTypes.contains(first.pathExtension.lowercased()), !InputFile(first).isFolder {
+        let areArchives = files.allSatisfy {
+            Self.archiveTypes.contains($0.pathExtension.lowercased()) && !InputFile($0).isFolder
+        }
+        if fromFinder, areArchives, defaults.bool(forKey: Setting.extractOnOpen) {
+            home()
+            run(.extractHere(files[...]))
+        } else if fromFinder || screen != .compose, files.count == 1, let first = files.first, areArchives {
             run(.inspect(first))
+        } else if fromFinder, areArchives {
+            let dialog = NSAlert()
+            dialog.messageText = "选中了 \(files.count) 个压缩包"
+            dialog.informativeText = "预览时一次打开一个压缩包。全部解压会在原位置分别新建同名文件夹。"
+            dialog.addButton(withTitle: "预览第一个")
+            dialog.addButton(withTitle: "全部解压")
+            dialog.addButton(withTitle: "取消")
+            switch dialog.runModal() {
+            case .alertFirstButtonReturn: run(.inspect(files[0]))
+            case .alertSecondButtonReturn:
+                home()
+                run(.extractHere(files[...]))
+            default: break
+            }
         } else {
             add(files, appending: screen == .compose)
         }

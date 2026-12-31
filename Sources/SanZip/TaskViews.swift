@@ -182,6 +182,14 @@ struct Preferences: View {
     @AppStorage(Setting.reveal) private var reveal = false
 
     var body: some View {
+        TabView {
+            Tab("通用", systemImage: "gearshape") { general }
+            Tab("默认打开方式", systemImage: "doc.badge.gearshape.fill") { AssociationView() }
+        }
+        .frame(width: 500, height: 466)
+    }
+
+    private var general: some View {
         Form {
             Section("压缩") {
                 Picker("默认格式", selection: $format) {
@@ -207,6 +215,6 @@ struct Preferences: View {
                     }
                 }
             }
-        }.formStyle(.grouped).frame(width: 450, height: 414)
+        }.formStyle(.grouped)
     }
 }

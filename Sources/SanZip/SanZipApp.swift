@@ -90,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        Workspace.shared.accept(urls)
+        Workspace.shared.accept(urls, fromFinder: true)
         application.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
         application.activate(ignoringOtherApps: true)
     }
