@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import QuickLook
 import SanZipCore
 
 // Prefer the property wrapper, available even in Command Line Tools without
@@ -26,6 +27,8 @@ struct SanZipApp: App {
                     .keyboardShortcut("n").disabled(model.busy)
                 Button("打开压缩包…") { model.chooseArchive() }
                     .keyboardShortcut("o").disabled(model.busy)
+                Button("校验文件哈希…") { model.chooseHashFile() }
+                    .keyboardShortcut("k", modifiers: [.shift, .command]).disabled(model.busy)
                 if model.screen == .compose {
                     Button("添加文件…") { model.chooseSources(appending: true) }
                         .keyboardShortcut("o", modifiers: [.shift, .command]).disabled(model.busy)
@@ -96,6 +99,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationWillTerminate(_ notification: Notification) {
+        Workspace.shared.previewFile = nil
+    }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Workspace.shared.shouldQuit()
     }
@@ -156,6 +162,8 @@ struct MainWindow: View {
                 ToolbarSpacer(.flexible, placement: .primaryAction)
                 ToolbarItemGroup(placement: .primaryAction) {
                     if model.screen == .home {
+                        Button("校验文件哈希", systemImage: "number") { model.chooseHashFile() }
+                            .labelStyle(.iconOnly).help("校验文件哈希")
                         Button("最近任务", systemImage: "clock.arrow.circlepath") { model.screen = .history }
                             .keyboardShortcut("h", modifiers: [.shift, .command])
                             .help("最近任务")
@@ -164,6 +172,9 @@ struct MainWindow: View {
                         Button("添加文件", systemImage: "plus") { model.chooseSources(appending: true) }
                             .labelStyle(.titleAndIcon).help("添加文件或文件夹")
                     } else if model.screen == .preview {
+                        Button("文件哈希", systemImage: "number") {
+                            if let archive = model.archive { model.run(.hash(archive.url)) }
+                        }.labelStyle(.iconOnly).help("计算压缩包文件的哈希")
                         Button("校验", systemImage: "checkmark.shield") { model.run(.verify) }
                             .labelStyle(.titleAndIcon).help("校验完整性")
                         Button("打开其他压缩包", systemImage: "folder") { model.chooseArchive() }
@@ -190,6 +201,8 @@ struct MainWindow: View {
         .sheet(item: $model.passwordRequest) { request in
             PasswordSheet(model: model, request: request)
         }
+        .sheet(item: $model.hashes) { HashSheet(hashes: $0) }
+        .quickLookPreview(Binding(get: { model.previewFile?.url }, set: { if $0 == nil { model.previewFile = nil } }))
         .environment(\.playful, animations && !reduceMotion)
         .alert("无法完成操作", isPresented: Binding(get: { model.errorMessage != nil },
                                                    set: { if !$0 { model.errorMessage = nil } })) {

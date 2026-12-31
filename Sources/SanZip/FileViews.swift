@@ -6,7 +6,7 @@ func byteLabel(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
 }
 
-private struct FileGlyph: View {
+struct FileGlyph: View {
     let name: String
     let folder: Bool
     var body: some View {
@@ -95,6 +95,9 @@ struct Composer: View {
                 }
                 .contextMenu(forSelectionType: URL.self) { ids in
                     if !ids.isEmpty {
+                        if ids.count == 1, let file = ids.first, !InputFile(file).isFolder {
+                            Button("校验文件哈希") { model.run(.hash(file)) }
+                        }
                         Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting(Array(ids)) }
                         Button("从列表移除") { model.remove(ids) }
                     }
@@ -199,38 +202,8 @@ struct ArchiveBrowser: View {
 
     private var entries: some View {
         let items = visible
-        return Table(items, selection: $model.selection) {
-            TableColumn("名称") { item in
-                HStack(spacing: 9) {
-                    FileGlyph(name: item.name, folder: item.isFolder)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.name).lineLimit(1).truncationMode(.middle)
-                        if !model.query.isEmpty && !item.parent.isEmpty {
-                            Text(item.parent).lineLimit(1).truncationMode(.head).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    if item.encrypted {
-                        Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary)
-                    }
-                }.padding(.vertical, 4).help(item.path)
-            }.width(min: 210, ideal: 360)
-            TableColumn("大小") { item in
-                Text(item.size.map(byteLabel) ?? "大小未知").foregroundStyle(.secondary).monospacedDigit()
-            }.width(100)
-            TableColumn("修改时间") { item in
-                Text(item.modified).foregroundStyle(.secondary).monospacedDigit()
-            }.width(150)
-        }
-        .contextMenu(forSelectionType: String.self) { paths in
-            if let path = paths.first, paths.count == 1, items.first(where: { $0.path == path })?.isFolder == true {
-                Button("打开文件夹") { model.navigate(to: path) }
-            }
-            if !paths.isEmpty { Button("解压所选…") { model.chooseDestination(for: paths) } }
-        } primaryAction: { paths in
-            if let path = paths.first, paths.count == 1, items.first(where: { $0.path == path })?.isFolder == true {
-                model.navigate(to: path)
-            } else if !paths.isEmpty { model.chooseDestination(for: paths) }
-        }
+        return ArchiveTable(model: model, archive: index, items: items,
+                            selected: model.selection, searching: !model.query.isEmpty)
         .overlay {
             if items.isEmpty {
                 ContentUnavailableView(model.query.isEmpty ? "目录为空" : "没有匹配项",

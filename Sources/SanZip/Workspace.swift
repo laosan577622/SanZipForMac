@@ -33,11 +33,18 @@ enum Operation {
     case compress(URL)
     case extract(URL, Set<String>)
     case extractHere(ArraySlice<URL>)
+    case quickLook(ArchiveItem)
+    case hash(URL)
+    case hashMember(ArchiveItem)
+    case unlockDrag
     case verify
 
     var title: String {
         switch self {
         case .inspect: "正在读取目录"
+        case .quickLook: "正在准备预览"
+        case .hash, .hashMember: "正在计算文件哈希"
+        case .unlockDrag: "正在解锁压缩包"
         case .compress: "正在压缩"
         case .extract: "正在解压"
         case .extractHere(let files): files.count > 1 ? "正在解压（剩余 \(files.count) 项）" : "正在解压"
@@ -90,7 +97,7 @@ final class Workspace {
     private let defaults = UserDefaults.standard
     private var task: Task<Void, Never>?
     private var currentID: UUID?
-    private var archivePassword: String?
+    private(set) var archivePassword: String?
     private var pendingQuit = false
     var screen = Screen.home
     var sources = [InputFile]()
@@ -107,6 +114,8 @@ final class Workspace {
     var selection = Set<String>()
     var history = [Record]()
     var passwordRequest: PasswordRequest?
+    var previewFile: PreviewFile?
+    var hashes: FileHashes?
     var errorMessage: String?
     var job: Operation?
     var progress: Double?
@@ -141,6 +150,8 @@ final class Workspace {
         creationPassword = ""
         volumeBytes = nil
         archivePassword = nil
+        previewFile = nil
+        hashes = nil
         archive = nil
         folder = ""
         query = ""
@@ -176,6 +187,23 @@ final class Workspace {
         present(panel) { [self] in
             if let url = panel.url { run(.inspect(url)) }
         }
+    }
+
+    func chooseHashFile() {
+        guard !busy else { return }
+        let panel = NSOpenPanel()
+        panel.title = "校验文件哈希"
+        panel.prompt = "计算哈希"
+        panel.canChooseDirectories = false
+        present(panel) { [self] in
+            if let url = panel.url { run(.hash(url)) }
+        }
+    }
+
+    func togglePreview() {
+        if previewFile != nil { previewFile = nil; return }
+        guard !busy, selection.count == 1, let item = archive?.items.first(where: { selection.contains($0.path) && !$0.isFolder }) else { return }
+        run(.quickLook(item))
     }
 
     private func present(_ panel: NSSavePanel, accept: @escaping @MainActor () -> Void) {
@@ -285,9 +313,9 @@ final class Workspace {
         guard !busy else { return }
         let key: String?
         switch operation {
-        case .inspect, .extractHere: key = password
+        case .inspect, .extractHere, .hash: key = password
         case .compress: key = creationPassword.isEmpty || !format.supportsPassword ? nil : creationPassword
-        case .extract, .verify:
+        case .extract, .verify, .quickLook, .hashMember, .unlockDrag:
             guard let archive else { return }
             key = password ?? archivePassword
             if archive.encrypted && key == nil {
@@ -296,6 +324,7 @@ final class Workspace {
             }
         }
         let id = UUID()
+        previewFile = nil
         currentID = id
         job = operation
         progress = nil
@@ -358,6 +387,24 @@ final class Workspace {
                     try await engine.verify(archive.url, password: key, progress: update)
                     archivePassword = key
                     finish(.verify, archive.url)
+                case .quickLook(let item), .hashMember(let item):
+                    guard let archive else { return }
+                    let file = try await engine.preview(item, in: archive, password: key, progress: update)
+                    try Task.checkCancellation()
+                    archivePassword = key
+                    if case .quickLook = operation {
+                        previewFile = file
+                    } else {
+                        progress = nil
+                        defer { withExtendedLifetime(file) {} }
+                        hashes = try await FileHashes.calculate(file.url, progress: update)
+                    }
+                case .hash(let url):
+                    hashes = try await FileHashes.calculate(url, progress: update)
+                case .unlockDrag:
+                    guard let archive else { return }
+                    try await engine.verify(archive.url, password: key, progress: update)
+                    archivePassword = key
                 }
             } catch is CancellationError {
                 return

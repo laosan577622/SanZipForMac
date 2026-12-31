@@ -181,7 +181,7 @@ struct WorkingFolder: View {
                                         PaperTheatre.sheet(&layer, i)
                                     }
                                 }
-                            case .verify, .inspect:
+                            case .verify, .inspect, .quickLook, .hash, .hashMember, .unlockDrag:
                                 let y = size.height * 0.58 + 39 * wave
                                 let beam = Path(roundedRect: CGRect(x: 52, y: y, width: size.width - 104, height: 2), cornerRadius: 1)
                                 context.addFilter(.shadow(color: .cyan, radius: 4))

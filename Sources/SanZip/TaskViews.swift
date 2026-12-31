@@ -25,6 +25,7 @@ struct PasswordSheet: View {
             return file.lastPathComponent
         }
         if case .unlock(.extractHere(let files), _) = request { return files.first?.lastPathComponent ?? "" }
+        if case .unlock(.unlockDrag, _) = request { return "解锁后，请重新拖出需要的项目。" }
         return model.archive?.url.lastPathComponent ?? ""
     }
 
@@ -90,7 +91,8 @@ struct TaskView: View {
 
     private var name: String {
         switch operation {
-        case .inspect(let url), .compress(let url): return url.lastPathComponent
+        case .inspect(let url), .compress(let url), .hash(let url): return url.lastPathComponent
+        case .quickLook(let item), .hashMember(let item): return item.name
         case .extractHere(let urls): return urls.first?.lastPathComponent ?? ""
         default: return model.archive?.url.lastPathComponent ?? ""
         }
