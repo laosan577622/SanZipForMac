@@ -1,0 +1,171 @@
+import Foundation
+import Darwin
+
+public enum ArchiveError: LocalizedError, Equatable, Sendable {
+    case needsPassword
+    case message(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .needsPassword: "请输入正确的压缩包密码。"
+        case .message(let message): message
+        }
+    }
+}
+
+public typealias ProgressHandler = @Sendable (Double) -> Void
+
+// A task owns exactly one child. Serializing launch and cancellation closes the
+// race between the last cancellation check and Process.run().
+private final class Child: @unchecked Sendable {
+    private let lock = NSLock()
+    private let process = Process()
+    private var cancelled = false
+
+    func cancel() {
+        lock.withLock {
+            cancelled = true
+            if process.isRunning { process.terminate() }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [self] in
+            lock.withLock {
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            }
+        }
+    }
+
+    func execute(binary: URL, arguments: [String], directory: URL, writable: URL?,
+                 input: Data, listing: Bool, progress: ProgressHandler) throws -> String {
+        let output = Pipe()
+        let stdin = Pipe()
+        // The bounded input fits in an empty kernel pipe. It never appears in argv.
+        if !input.isEmpty { try stdin.fileHandleForWriting.write(contentsOf: input) }
+        try stdin.fileHandleForWriting.close()
+        try lock.withLock {
+            if cancelled { throw CancellationError() }
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+            let profile = """
+                (version 1)
+                (allow default)
+                (deny network*)
+                (deny file-write*)
+                (allow file-write* (literal "/dev/null") (literal "/dev/tty"))
+                """ + (writable == nil ? "" : "\n(allow file-write* (subpath (param \"WORK\")))")
+            var prefix = ["-p", profile]
+            if let writable {
+                // Foundation may shorten /private/var to /var. Seatbelt matches
+                // the canonical kernel path instead of the display alias.
+                guard let physical = realpath(writable.path, nil) else { throw POSIXError(.ENOENT) }
+                defer { free(physical) }
+                prefix = ["-D", "WORK=" + String(cString: physical)] + prefix
+            }
+            process.arguments = prefix + [binary.path] + arguments
+            process.environment = ["LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "PATH": "/usr/bin:/bin"]
+            process.currentDirectoryURL = directory
+            process.standardOutput = output
+            process.standardError = output
+            process.standardInput = stdin.fileHandleForReading
+            try process.run()
+        }
+        var data = Data()
+        var overflow = false
+        var previous = -1
+        while true {
+            let block = output.fileHandleForReading.availableData
+            if block.isEmpty { break }
+            data.append(block)
+            if listing {
+                if data.count > 64 * 1024 * 1024 {
+                    overflow = true
+                    cancel()
+                    break
+                }
+            } else {
+                // 7zz rewrites progress in place. Retain enough bytes to include
+                // a percentage split across two reads and the final diagnostic.
+                if let percent = data.lastIndex(of: 37) {
+                    let digits = data[..<percent].suffix(3).reversed().prefix { $0 >= 48 && $0 <= 57 }
+                    if let n = Int(String(decoding: digits.reversed(), as: UTF8.self)),
+                       n > previous && n <= 100 {
+                        previous = n
+                        progress(Double(n) / 100)
+                    }
+                }
+                if data.count > 32768 { data = Data(data.suffix(16384)) }
+            }
+        }
+        process.waitUntilExit()
+        if overflow { throw ArchiveError.message("压缩包目录过大，无法完整预览。") }
+        if lock.withLock({ cancelled }) { throw CancellationError() }
+        let result = String(decoding: data, as: UTF8.self)
+        guard process.terminationStatus == 0 else {
+            let lower = result.lowercased()
+            if lower.contains("wrong password") || lower.contains("enter password") ||
+               lower.contains("encrypted archive") || lower.contains("password is incorrect") {
+                throw ArchiveError.needsPassword
+            }
+            if lower.contains("no space left") {
+                throw ArchiveError.message("磁盘空间不足，请换一个位置或清理磁盘。")
+            }
+            if lower.contains("can not open the file as") || lower.contains("is not archive") {
+                throw ArchiveError.message("无法打开压缩包，请检查格式、分卷是否齐全或文件是否损坏。")
+            }
+            if lower.contains("crc failed") || lower.contains("data error") || lower.contains("unexpected end") {
+                throw ArchiveError.message("校验失败，压缩包可能已损坏或下载不完整。")
+            }
+            let detail = result.components(separatedBy: .newlines)
+                .filter { !$0.isEmpty && !$0.hasPrefix("7-Zip") && !$0.contains("Threads:") }
+                .suffix(4).joined(separator: "\n").suffix(480)
+            throw ArchiveError.message("7-Zip 未能完成操作（代码 \(process.terminationStatus)）。\n\(detail)")
+        }
+        return result
+    }
+}
+
+public struct SevenZip: Sendable {
+    private let binary: URL
+
+    public init(executable: URL? = nil) {
+        let bundle = Bundle.main.bundleURL
+        let embedded = bundle.appendingPathComponent("Contents/Helpers/7zz")
+        let local = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent(".build/vendor/7zz")
+        binary = executable ?? (bundle.pathExtension == "app" ? embedded : local)
+    }
+
+    @discardableResult
+    func invoke(_ command: String, _ arguments: [String], in directory: URL,
+                writable: URL? = nil, password: String?, progress: @escaping ProgressHandler) async throws -> String {
+        guard FileManager.default.isExecutableFile(atPath: binary.path) else {
+            throw ArchiveError.message("找不到 7-Zip 引擎，请重新构建或安装 SanZip。")
+        }
+        let listing = command == "l"
+        var flags = [command, "-sccUTF-8", "-scsUTF-8", "-spd", "-y", "-bse1"]
+        flags += listing ? ["-slt", "-ba", "-bd"] : ["-bsp1", "-bb0"]
+        var input = Data()
+        if let password, !password.isEmpty {
+            guard password.utf8.count <= 512, !password.contains(where: \.isNewline), !password.utf8.contains(0) else {
+                throw ArchiveError.message("密码不能包含换行或空字符，且不能超过 512 字节。")
+            }
+            // Only creation needs -p to enable encryption. For reading, 7zz
+            // prompts on demand, while an explicit bare -p means an empty key.
+            if command == "a" { flags.append("-p") }
+            input = Data(String(repeating: password + "\n", count: command == "a" ? 2 : 1).utf8)
+        }
+        let child = Child()
+        let args = flags + arguments
+        let passwordInput = input
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(with: Result {
+                        try child.execute(binary: binary, arguments: args, directory: directory,
+                                          writable: writable, input: passwordInput, listing: listing, progress: progress)
+                    })
+                }
+            }
+        } onCancel: {
+            child.cancel()
+        }
+    }
+}
