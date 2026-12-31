@@ -8,7 +8,7 @@
 
 使用 SwiftUI 与 Liquid Glass 构建，内置 7-Zip 引擎，无需安装其他依赖。
 
-![版本](https://img.shields.io/badge/版本-1.0-1798FF) ![平台](https://img.shields.io/badge/macOS-26%2B-0665EC?logo=apple&logoColor=white) ![Swift](https://img.shields.io/badge/Swift-6.2%2B-F05138?logo=swift&logoColor=white) ![架构](https://img.shields.io/badge/架构-arm64%20%7C%20x86__64-41BADF) ![引擎](https://img.shields.io/badge/7--Zip-26.07-1762AD)
+![版本](https://img.shields.io/badge/版本-1.0-1798FF) ![平台](https://img.shields.io/badge/macOS-26%2B-0665EC?logo=apple&logoColor=white) ![Swift](https://img.shields.io/badge/Swift-6.2%2B-F05138?logo=swift&logoColor=white) ![架构](https://img.shields.io/badge/架构-arm64%20%7C%20x86__64-41BADF) ![引擎](https://img.shields.io/badge/7--Zip-26.07-1762AD) [![许可证](https://img.shields.io/badge/许可证-GPL--3.0-2EA44F)](LICENSE)
 
 [功能特性](#功能特性) · [安装](#安装) · [使用指南](#使用指南) · [安全设计](#安全设计) · [从源码构建](#从源码构建) · [常见问题](#常见问题) · [参与贡献](#参与贡献)
 
@@ -161,6 +161,7 @@ ZIP 密码仅支持英文字母、数字、空格和半角符号。如需使用�
 ```text
 SanZipForMac
 ├── Build.swift            构建、打包与签名脚本
+├── LICENSE                GPL-3.0 许可证
 ├── Package.swift          Swift Package 配置
 ├── Resources/             Info.plist、访达服务与文件类型声明
 ├── Sources
@@ -245,7 +246,11 @@ RAR 压缩算法受专有许可限制，7-Zip 引擎只提供读取和解压功�
 
 ## 许可与致谢
 
-本仓库尚未附带开源许可证。
+Copyright © 2026 [老三](http://www.577622.xyz)
+
+SanZip 的源代码采用 [GNU 通用公共许可证第 3 版（GPL-3.0）](LICENSE)。你可以自由使用、修改和分发；分发原版或修改版时，需以相同许可证提供对应的源代码。本软件不提供任何担保。
+
+内置的 7-Zip 引擎是独立程序，不在此范围内，适用其自身的许可条款。
 
 SanZip 通过独立进程调用 [7-Zip 26.07](https://github.com/ip7z/7zip/releases/tag/26.07)，版权归 Igor Pavlov 及相关贡献者所有。7-Zip 主要采用 GNU LGPL 2.1 或更高版本，部分代码适用 BSD 许可和 unRAR 限制。完整条款见应用内的“设置 → 通用 → 查看许可”，对应源代码见 [ip7z/7zip](https://github.com/ip7z/7zip/tree/26.07)。
 
