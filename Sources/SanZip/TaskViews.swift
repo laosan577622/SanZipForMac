@@ -192,6 +192,8 @@ struct Preferences: View {
     @AppStorage(Setting.level) private var level: CompressionLevel = .balanced
     @AppStorage(Setting.history) private var history = true
     @AppStorage(Setting.reveal) private var reveal = false
+    @AppStorage(Setting.windows) private var windows = true
+    @AppStorage(Setting.smart) private var smart = true
 
     var body: some View {
         TabView {
@@ -208,8 +210,17 @@ struct Preferences: View {
                     ForEach(ArchiveFormat.allCases) { Text($0.title).tag($0) }
                 }
                 Picker("默认压缩级别", selection: $level) {
-                    ForEach(CompressionLevel.allCases) { Text($0.title).tag($0) }
+                    ForEach(format.levels) { Text($0.title).tag($0) }
                 }.disabled(format == .tar)
+                .onChange(of: format) { _, new in if !new.levels.contains(level) { level = .balanced } }
+                Toggle(isOn: $windows) {
+                    Text("Windows 兼容")
+                    Text("压缩时过滤 Mac 元数据，创建 UTF-8 ZIP，识别旧 ZIP 的中文文件名。")
+                }
+                Toggle(isOn: $smart) {
+                    Text("智能解压")
+                    Text("全部解压时，保留唯一的顶层文件夹，避免重复嵌套。")
+                }
                 Toggle("完成压缩或解压后在访达中显示", isOn: $reveal)
                 Toggle("趣味动画", isOn: $animations)
                     .help(reduceMotion ? "系统已开启减少动态效果" : "点按首页的拉链文件夹可以切换彩蛋")

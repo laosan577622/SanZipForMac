@@ -60,6 +60,8 @@ enum Setting {
     static let reveal = "revealOutput"
     static let extractOnOpen = "extractOnFinderOpen"
     static let records = "recentRecords"
+    static let windows = "windowsCompatible"
+    static let smart = "smartExtraction"
 }
 
 struct InputFile: Identifiable, Hashable {
@@ -96,6 +98,9 @@ final class Workspace {
     var format = ArchiveFormat.sevenZip
     var level = CompressionLevel.balanced
     var creationPassword = ""
+    var volumeBytes: Int64?
+    var windowsCompatible: Bool { defaults.bool(forKey: Setting.windows) }
+    var smartExtraction: Bool { defaults.bool(forKey: Setting.smart) }
     var archive: ArchiveIndex?
     var folder = ""
     var query = ""
@@ -121,6 +126,7 @@ final class Workspace {
     init() {
         defaults.register(defaults: [Setting.format: ArchiveFormat.sevenZip.rawValue,
                                      Setting.level: CompressionLevel.balanced.rawValue,
+                                     Setting.windows: true, Setting.smart: true,
                                      Setting.history: true, Setting.reveal: false])
         if defaults.bool(forKey: Setting.history), let data = defaults.data(forKey: Setting.records),
            let records = try? JSONDecoder().decode([Record].self, from: data) {
@@ -133,6 +139,7 @@ final class Workspace {
         sources = []
         inputSelection = []
         creationPassword = ""
+        volumeBytes = nil
         archivePassword = nil
         archive = nil
         folder = ""
@@ -195,7 +202,7 @@ final class Workspace {
         } else if fromFinder, areArchives {
             let dialog = NSAlert()
             dialog.messageText = "选中了 \(files.count) 个压缩包"
-            dialog.informativeText = "预览时一次打开一个压缩包。全部解压会在原位置分别新建同名文件夹。"
+            dialog.informativeText = "预览时一次打开一个压缩包。全部解压会在原位置分别生成文件夹。"
             dialog.addButton(withTitle: "预览第一个")
             dialog.addButton(withTitle: "全部解压")
             dialog.addButton(withTitle: "取消")
@@ -217,6 +224,7 @@ final class Workspace {
             home()
             format = ArchiveFormat(rawValue: defaults.string(forKey: Setting.format) ?? "") ?? .sevenZip
             level = CompressionLevel(rawValue: defaults.integer(forKey: Setting.level)) ?? .balanced
+            if !format.levels.contains(level) { level = .balanced }
         }
         var existing = Set(sources.map { $0.url.standardizedFileURL.path })
         for url in urls where existing.insert(url.standardizedFileURL.path).inserted {
@@ -240,11 +248,14 @@ final class Workspace {
         panel.directoryURL = first.url.deletingLastPathComponent()
         let name = sources.count == 1 ? first.base : "归档"
         panel.nameFieldStringValue = name + "." + format.rawValue
-        if let type = UTType(filenameExtension: format.rawValue) { panel.allowedContentTypes = [type] }
-        panel.message = "如果已有同名文件，SanZip 会自动为新文件编号。"
+        if !format.rawValue.contains("."), let type = UTType(filenameExtension: format.rawValue) {
+            panel.allowedContentTypes = [type]
+        }
+        panel.message = volumeBytes == nil ? "如果已有同名文件，SanZip 会自动为新文件编号。" :
+            "分卷按 .001、.002 依次命名，请将所有分卷保存在同一位置。"
         present(panel) { [self] in
             guard var url = panel.url else { return }
-            if url.pathExtension.lowercased() != format.rawValue { url.appendPathExtension(format.rawValue) }
+            if !url.lastPathComponent.lowercased().hasSuffix("." + format.rawValue) { url.appendPathExtension(format.rawValue) }
             run(.compress(url))
         }
     }
@@ -257,7 +268,8 @@ final class Workspace {
         panel.canCreateDirectories = true
         panel.directoryURL = archive.url.deletingLastPathComponent()
         panel.prompt = "解压"
-        panel.message = "将在所选位置新建「\(archive.extractionFolderName)」文件夹。重名时自动编号。"
+        let name = archive.suggestedFolderName(smart: smartExtraction && paths.isEmpty)
+        panel.message = "将在所选位置新建「\(name)」文件夹。重名时自动编号。"
         present(panel) { [self] in
             if let url = panel.url { run(.extract(url, paths)) }
         }
@@ -274,7 +286,7 @@ final class Workspace {
         let key: String?
         switch operation {
         case .inspect, .extractHere: key = password
-        case .compress: key = creationPassword.isEmpty || format == .tar ? nil : creationPassword
+        case .compress: key = creationPassword.isEmpty || !format.supportsPassword ? nil : creationPassword
         case .extract, .verify:
             guard let archive else { return }
             key = password ?? archivePassword
@@ -306,7 +318,7 @@ final class Workspace {
             do {
                 switch operation {
                 case .inspect(let url):
-                    let index = try await engine.inspect(url, password: key)
+                    let index = try await engine.inspect(url, password: key, windowsCompatible: windowsCompatible)
                     try Task.checkCancellation()
                     archive = index
                     archivePassword = key
@@ -316,13 +328,15 @@ final class Workspace {
                     screen = .preview
                 case .compress(let url):
                     let output = try await engine.create(sources.map(\.url), at: url, format: format, level: level,
-                                                         password: key, progress: update)
+                                                         password: key, windowsCompatible: windowsCompatible,
+                                                         volumeBytes: format.supportsVolumes ? volumeBytes : nil, progress: update)
                     creationPassword = ""
                     sources = []
                     finish(.create, output)
                 case .extract(let parent, let paths):
                     guard let archive else { return }
-                    let output = try await engine.extract(archive, to: parent, selection: paths, password: key, progress: update)
+                    let output = try await engine.extract(archive, to: parent, selection: paths, password: key,
+                                                          smart: smartExtraction, progress: update)
                     archivePassword = key
                     finish(.extract, output)
                 case .extractHere(var files):
@@ -331,7 +345,8 @@ final class Workspace {
                         retry = .extractHere(files)
                         job = retry
                         progress = nil
-                        let (index, output) = try await engine.extractHere(url, password: triedKey, progress: update)
+                        let (index, output) = try await engine.extractHere(url, password: triedKey, smart: smartExtraction,
+                                                                          windowsCompatible: windowsCompatible, progress: update)
                         archive = index
                         archivePassword = triedKey
                         files = files.dropFirst()

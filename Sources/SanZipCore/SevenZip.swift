@@ -164,7 +164,8 @@ public struct SevenZip: Sendable {
             throw ArchiveError.message("找不到 7-Zip 引擎，请重新构建或安装 SanZip。")
         }
         let listing = command == "l"
-        var flags = [command, "-sccUTF-8", "-scsUTF-8", "-spd", "-y"]
+        var flags = [command, "-sccUTF-8", "-scsUTF-8", "-y"]
+        if command != "a" || !arguments.contains("-xr!._*") { flags.append("-spd") }
         if stream != nil {
             flags += ["-so", "-bso0", "-bse2", "-bsp0"]
         } else {

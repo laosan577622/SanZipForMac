@@ -30,6 +30,7 @@ extension View {
 struct Composer: View {
     @Bindable var model: Workspace
     @Environment(\.playful) private var playful
+    @ViewState private var showingVolumes = false
 
     var body: some View {
         VStack(spacing: 14) {
@@ -37,13 +38,21 @@ struct Composer: View {
                 Picker("格式", selection: $model.format) {
                     ForEach(ArchiveFormat.allCases) { Text($0.title).tag($0) }
                 }
-                .pickerStyle(.segmented).frame(width: 215)
-                .onChange(of: model.format) { _, new in if new == .tar { model.creationPassword = "" } }
+                .pickerStyle(.menu).frame(width: 215)
+                .onChange(of: model.format) { _, new in
+                    if !new.supportsPassword { model.creationPassword = "" }
+                    if !new.supportsVolumes { model.volumeBytes = nil }
+                    if !new.levels.contains(model.level) { model.level = .balanced }
+                }
                 Spacer()
                 if model.format != .tar {
                     Picker("压缩级别", selection: $model.level) {
-                        ForEach(CompressionLevel.allCases) { Text($0.title).tag($0) }
+                        ForEach(model.format.levels) { Text($0.title).tag($0) }
                     }.frame(width: 172)
+                } else {
+                    Text("TAR 仅打包，不压缩").foregroundStyle(.secondary)
+                }
+                if model.format.supportsPassword {
                     Button {
                         model.passwordRequest = .set
                     } label: {
@@ -51,8 +60,6 @@ struct Composer: View {
                               systemImage: model.creationPassword.isEmpty ? "lock.open" : "lock.fill")
                     }
                     .buttonStyle(.glass)
-                } else {
-                    Text("TAR 仅打包，不压缩").foregroundStyle(.secondary)
                 }
             }
             if model.sources.isEmpty {
@@ -104,6 +111,15 @@ struct Composer: View {
                     Button("移除所选") { model.remove(model.inputSelection) }.buttonStyle(.glass)
                 }
                 Spacer()
+                if model.format.supportsVolumes {
+                    Button {
+                        showingVolumes = true
+                    } label: {
+                        Label(model.volumeBytes.map(VolumeSheet.label) ?? "分卷…", systemImage: "square.split.2x1")
+                    }
+                    .buttonStyle(.glass).help("设置分卷大小")
+                    .sheet(isPresented: $showingVolumes) { VolumeSheet(model: model) }
+                }
                 Button { model.saveArchive() } label: {
                     Label("压缩…", systemImage: "archivebox").frame(minWidth: 90)
                 }

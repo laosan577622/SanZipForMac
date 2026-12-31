@@ -2,13 +2,26 @@ import Foundation
 import Darwin
 
 public enum ArchiveFormat: String, Sendable, CaseIterable, Identifiable {
-    case sevenZip = "7z", zip, tar
+    case sevenZip = "7z", zip, tar, tarGzip = "tar.gz", tarBzip2 = "tar.bz2", tarXZ = "tar.xz"
     public var id: Self { self }
     public var title: String { self == .sevenZip ? "7z" : rawValue.uppercased() }
+    public var supportsPassword: Bool { self == .sevenZip || self == .zip }
+    public var supportsVolumes: Bool { self == .sevenZip || self == .zip }
+    public var levels: [CompressionLevel] {
+        outerCodec == nil ? CompressionLevel.allCases : CompressionLevel.allCases.filter { $0 != .store }
+    }
+    var outerCodec: String? {
+        switch self {
+        case .tarGzip: "gzip"
+        case .tarBzip2: "bzip2"
+        case .tarXZ: "xz"
+        default: nil
+        }
+    }
 
     public func validate(password: String) throws {
         guard !password.isEmpty else { return }
-        guard self != .tar else { throw ArchiveError.message("TAR 格式不支持密码。") }
+        guard supportsPassword else { throw ArchiveError.message("\(title) 格式不支持密码。") }
         if self == .zip && !password.utf8.allSatisfy({ (32...126).contains($0) }) {
             throw ArchiveError.message("ZIP 密码请使用英文字母、数字、空格或半角符号。中文密码可选择 7z 格式。")
         }
@@ -32,7 +45,7 @@ public enum CompressionLevel: Int, Sendable, CaseIterable, Identifiable {
     }
 }
 
-private struct StagingArea {
+struct StagingArea {
     let root: URL
     let folder: URL
     let list: URL
@@ -57,11 +70,11 @@ private struct StagingArea {
 
     // The final rename is on the same volume and may never overwrite another item,
     // even if it appeared while the worker was running.
-    func publish(_ source: URL, as target: URL, directory: Bool) throws -> URL {
+    func publish(_ source: URL, as target: URL, directory: Bool, fileExtension: String? = nil) throws -> URL {
         try Task.checkCancellation()
         for index in 1...9999 {
-            let name = directory ? target.lastPathComponent : target.deletingPathExtension().lastPathComponent
-            let suffix = directory ? "" : "." + target.pathExtension
+            let suffix = directory || target.pathExtension.isEmpty ? "" : "." + (fileExtension ?? target.pathExtension)
+            let name = String(target.lastPathComponent.dropLast(suffix.count))
             let candidate = index == 1 ? target : target.deletingLastPathComponent()
                 .appendingPathComponent("\(name) \(index)\(suffix)", isDirectory: directory)
             if renamex_np(source.path, candidate.path, UInt32(RENAME_EXCL)) == 0 { return candidate }
@@ -122,18 +135,18 @@ extension SevenZip {
         }
     }
 
-    public func inspect(_ archive: URL, password: String? = nil) async throws -> ArchiveIndex {
-        try await withReader(for: archive) { try await inspect($0, password: password) }
+    public func inspect(_ archive: URL, password: String? = nil, windowsCompatible: Bool = true) async throws -> ArchiveIndex {
+        try await withReader(for: archive) { try await inspect($0, password: password, windowsCompatible: windowsCompatible) }
     }
 
-    private func inspect(_ reader: ArchiveReader, password: String?) async throws -> ArchiveIndex {
+    private func inspect(_ reader: ArchiveReader, password: String?, windowsCompatible: Bool) async throws -> ArchiveIndex {
         if reader.isStandaloneLzip {
             try LzipStream.read(reader.source, headerOnly: true)
             return try ArchiveIndex(url: reader.source, listing: "Size = \n")
         }
         let text = try await invoke("l", reader.arguments, in: reader.directory, password: password, progress: { _ in })
         try Task.checkCancellation()
-        return try ArchiveIndex(url: reader.source, listing: text)
+        return try ArchiveIndex(url: reader.source, listing: text, windowsCompatible: windowsCompatible)
     }
 
     public func verify(_ archive: URL, password: String? = nil, progress: @escaping ProgressHandler = { _ in }) async throws {
@@ -146,8 +159,15 @@ extension SevenZip {
     }
 
     public func create(_ sources: [URL], at destination: URL, format: ArchiveFormat, level: CompressionLevel,
-                       password: String? = nil, progress: @escaping ProgressHandler = { _ in }) async throws -> URL {
+                       password: String? = nil, windowsCompatible: Bool = true, volumeBytes: Int64? = nil,
+                       progress: @escaping ProgressHandler = { _ in }) async throws -> URL {
+        let sources = sources.filter { !windowsCompatible || !WindowsNames.metadata($0.lastPathComponent) }
         guard !sources.isEmpty else { throw ArchiveError.message("请先添加文件或文件夹。") }
+        if let volumeBytes {
+            guard format.supportsVolumes, volumeBytes >= 1024, volumeBytes <= 1 << 50 else {
+                throw ArchiveError.message("分卷仅支持 ZIP 和 7z，每卷至少为 1 KiB。")
+            }
+        }
         let parent = destination.deletingLastPathComponent().resolvingSymlinksInPath()
         var names = Set<String>()
         for url in sources {
@@ -166,39 +186,48 @@ extension SevenZip {
         let stage = try StagingArea(at: parent)
         defer { stage.dispose() }
         let output = stage.root.appendingPathComponent("archive." + format.rawValue)
-        var flags = ["-t" + format.rawValue, "-sse", "-snl", "-mmt=4"]
-        if format != .tar { flags.append("-mx=\(level.rawValue)") }
+        let intermediate = format.outerCodec == nil ? output : stage.root.appendingPathComponent("archive.tar")
+        var flags = ["-t" + (format.outerCodec == nil ? format.rawValue : "tar"), "-sse", "-snl", "-mmt=4"]
+        if format != .tar && format.outerCodec == nil { flags.append("-mx=\(level.rawValue)") }
+        if let volumeBytes { flags.append("-v\(volumeBytes)b") }
+        if windowsCompatible { flags += try stage.windowsOptions(for: sources, zip: format == .zip) }
         if password?.isEmpty == false {
             try format.validate(password: password ?? "")
             flags.append(format == .sevenZip ? "-mhe=on" : "-mem=AES256")
         }
         flags += try stage.filter(sources.map(\.path))
-        try await invoke("a", flags + ["--", output.path], in: stage.root, writable: stage.root,
-                         password: password, progress: progress)
-        return try stage.publish(output, as: destination, directory: false)
+        try await invoke("a", flags + ["--", intermediate.path], in: stage.root, writable: stage.root,
+                         password: password, progress: { progress($0 * (format.outerCodec == nil ? 1 : 0.3)) })
+        if let codec = format.outerCodec {
+            try await compressTar(intermediate, to: output, codec: codec, level: level, progress: { progress(0.3 + 0.7 * $0) })
+        }
+        if volumeBytes != nil { return try stage.publishParts(of: output, as: destination) }
+        let suffix = destination.lastPathComponent.lowercased().hasSuffix("." + format.rawValue) ? format.rawValue : nil
+        return try stage.publish(output, as: destination, directory: false, fileExtension: suffix)
     }
 
     public func extract(_ archive: ArchiveIndex, to parent: URL, selection: Set<String> = [],
-                        password: String? = nil, progress: @escaping ProgressHandler = { _ in }) async throws -> URL {
+                        password: String? = nil, smart: Bool = true, progress: @escaping ProgressHandler = { _ in }) async throws -> URL {
         try await withReader(for: archive.url) { reader in
-            try await extract(archive, reading: reader, to: parent, selection: selection, password: password, progress: progress)
+            try await extract(archive, reading: reader, to: parent, selection: selection, password: password, smart: smart, progress: progress)
         }
     }
 
     // A Finder operation lists and extracts the same payload in one pass.
     public func extractHere(_ url: URL, password: String? = nil,
+                            smart: Bool = true, windowsCompatible: Bool = true,
                             progress: @escaping ProgressHandler = { _ in }) async throws -> (ArchiveIndex, URL) {
         try await withReader(for: url) { reader in
-            let index = try await inspect(reader, password: password)
+            let index = try await inspect(reader, password: password, windowsCompatible: windowsCompatible)
             if index.encrypted && password == nil { throw ArchiveError.needsPassword }
             let result = try await extract(index, reading: reader, to: url.deletingLastPathComponent(),
-                                           selection: [], password: password, progress: progress)
+                                           selection: [], password: password, smart: smart, progress: progress)
             return (index, result)
         }
     }
 
     private func extract(_ archive: ArchiveIndex, reading reader: ArchiveReader, to parent: URL,
-                         selection: Set<String>, password: String?, progress: @escaping ProgressHandler) async throws -> URL {
+                         selection: Set<String>, password: String?, smart: Bool, progress: @escaping ProgressHandler) async throws -> URL {
         try Task.checkCancellation()
         let stage = try StagingArea(at: parent)
         defer { stage.dispose() }
@@ -220,6 +249,11 @@ extension SevenZip {
             try await invoke("x", args, in: stage.root, writable: stage.folder, password: password, progress: progress)
         }
         try Task.checkCancellation()
+        try stage.restoreNames(archive.renamedComponents)
+        if smart, selection.isEmpty, archive.contents(in: "").count == 1, let only = try stage.singleFolder() {
+            _ = try validateExtractedFiles(in: only, archive: archive.url)
+            return try stage.publish(only, as: parent.appendingPathComponent(only.lastPathComponent, isDirectory: true), directory: true)
+        }
         let itemCount = try validateExtractedFiles(in: stage.folder, archive: archive.url)
         if itemCount == 0 && !archive.items.isEmpty {
             throw ArchiveError.message("没有解压出匹配的文件，请重新打开压缩包。")
@@ -228,7 +262,7 @@ extension SevenZip {
         return try stage.publish(stage.folder, as: target, directory: true)
     }
 
-    private func validateExtractedFiles(in folder: URL, archive: URL) throws -> Int {
+    func validateExtractedFiles(in folder: URL, archive: URL) throws -> Int {
         let base = folder.resolvingSymlinksInPath().path + "/"
         let fm = FileManager.default
         let quarantine = "com.apple.quarantine"

@@ -1,4 +1,29 @@
 import Foundation
+import CoreFoundation
+
+enum WindowsNames {
+    static func metadata(_ name: String) -> Bool {
+        name == ".DS_Store" || name == "__MACOSX" || name.hasPrefix("._")
+    }
+
+    // 7zz on macOS represents undecodable ZIP bytes as U+EFxx. Convert only
+    // such components. Keep the unconverted path for 7-Zip selection lists.
+    static func decoded(_ component: String) -> String {
+        guard component.unicodeScalars.contains(where: { (0xEF80...0xEFFF).contains($0.value) }) else { return component }
+        var bytes = Data()
+        for scalar in component.unicodeScalars {
+            if (0xEF80...0xEFFF).contains(scalar.value) {
+                bytes.append(UInt8(scalar.value - 0xEF00))
+            } else {
+                bytes.append(contentsOf: scalar.utf8)
+            }
+        }
+        let encoding = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(0x0632)) // GB18030
+        guard let name = String(data: bytes, encoding: encoding), !["", ".", ".."].contains(name),
+              !name.contains("/"), !name.contains("\0"), !name.contains(where: \.isNewline) else { return component }
+        return name
+    }
+}
 
 // Only named TAR wrappers are transparent. A standalone .gz or a ZIP containing
 // another archive must keep its own entries and extraction semantics.
@@ -51,9 +76,18 @@ public struct ArchiveIndex: Sendable {
     private let children: [String: [ArchiveItem]]
     private let sourcePaths: [String: String]
     private let singleStream: Bool
+    let renamedComponents: [String: String]
+    public let windowsCompatible: Bool
+
+    public func suggestedFolderName(smart: Bool) -> String {
+        let roots = contents(in: "")
+        if smart, roots.count == 1, let first = roots.first, first.isFolder { return first.name }
+        return extractionFolderName
+    }
 
     public var extractionFolderName: String {
-        let name = CompressedTar(url)?.name ?? url.deletingPathExtension().lastPathComponent
+        let base = url.pathExtension == "001" ? url.deletingPathExtension() : url
+        let name = CompressedTar(base)?.name ?? base.deletingPathExtension().lastPathComponent
         return ["", ".", ".."].contains(name) ? "解压文件" : name
     }
 
@@ -72,7 +106,10 @@ public struct ArchiveIndex: Sendable {
         }
     }
 
-    init(url: URL, listing: String) throws {
+    init(url: URL, listing: String, windowsCompatible: Bool = true) throws {
+        self.windowsCompatible = windowsCompatible
+        let decode = windowsCompatible && (url.pathExtension.lowercased() == "zip" || url.lastPathComponent.lowercased().hasSuffix(".zip.001"))
+        var renames = [String: String]()
         var byPath = [String: ArchiveItem]()
         var paths = [String: String]()
         var sizes = [String: Int64]()
@@ -91,13 +128,20 @@ public struct ArchiveIndex: Sendable {
             // Raw compression streams (notably .xz) have no path field.
             if fields["Path"] == nil { unnamedStream = true }
             let original = fields["Path"] ?? streamName
-            let parts = original.split(separator: "/").filter { $0 != "." }
-            guard !original.hasPrefix("/"), !parts.contains(".."), !original.contains("\0"),
-                  !original.contains(where: \.isNewline), parts.count <= 512 else {
+            let raw = original.split(separator: "/").filter { $0 != "." }
+            guard !original.hasPrefix("/"), !raw.contains(".."), !original.contains("\0"),
+                  !original.contains(where: \.isNewline), raw.count <= 512 else {
                 throw ArchiveError.message("压缩包中包含不安全或过深的路径。")
             }
+            let convert = decode && fields["Characteristics"]?.contains("UTF8") != true
+            let parts = raw.map { convert ? WindowsNames.decoded(String($0)) : String($0) }
             guard !parts.isEmpty else { return }
             let path = parts.joined(separator: "/")
+            if convert {
+                for i in raw.indices where parts[i] != raw[i] {
+                    renames[raw[...i].joined(separator: "/")] = parts[i]
+                }
+            }
             let folder = fields["Folder"] == "+" || fields["Attributes"]?.hasPrefix("D") == true ||
                 fields["Mode"]?.hasPrefix("d") == true || original.hasSuffix("/")
             // Some streams (BZip2, Zstandard) omit the unpacked size until decoded.
@@ -112,13 +156,15 @@ public struct ArchiveIndex: Sendable {
                 } else { unknownSizes.insert("") }
             }
             var parent = ""
-            for part in parts.dropLast() {
-                parent = parent.isEmpty ? String(part) : parent + "/" + part
+            var rawParent = ""
+            for (i, part) in parts.dropLast().enumerated() {
+                parent = parent.isEmpty ? part : parent + "/" + part
+                rawParent = rawParent.isEmpty ? String(raw[i]) : rawParent + "/" + raw[i]
                 if !folder {
                     if let size { sizes[parent, default: 0] += size }
                     else { unknownSizes.insert(parent) }
                 }
-                if paths[parent] == nil { paths[parent] = (original.hasPrefix("./") ? "./" : "") + parent }
+                if paths[parent] == nil { paths[parent] = (original.hasPrefix("./") ? "./" : "") + rawParent }
                 if byPath[parent] == nil {
                     byPath[parent] = ArchiveItem(path: parent, isFolder: true, size: 0, modified: "", encrypted: false)
                 }
@@ -148,6 +194,7 @@ public struct ArchiveIndex: Sendable {
         items = all
         children = Dictionary(grouping: all, by: \.parent)
         sourcePaths = paths
+        renamedComponents = renames
         singleStream = unnamedStream && count == 1 && all.count == 1
         fileCount = count
         totalBytes = unknownSizes.isEmpty ? total : nil
