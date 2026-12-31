@@ -66,8 +66,21 @@ func prepareEngine() throws {
     print("7-Zip 26.07 校验通过")
 }
 
+func buildIcon() throws {
+    let iconTool = vendor.appendingPathComponent("IconTool")
+    try run("swiftc", ["-parse-as-library", "-swift-version", "6", "Sources/SanZip/Artwork.swift",
+                       "Tools/Icon.swift", "-o", iconTool.path])
+    let process = Process()
+    process.executableURL = iconTool
+    process.arguments = [vendor.appendingPathComponent("SanZip.icns").path]
+    try process.run()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else { throw BuildError("无法生成应用图标") }
+}
+
 do {
     try prepareEngine()
+    if !options.contains("--engine") { try buildIcon() }
 } catch {
     FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
     exit(1)
