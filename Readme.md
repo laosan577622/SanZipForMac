@@ -1,37 +1,258 @@
+<div align="center">
+
+<img src="docs/icon.png" width="144" alt="SanZip 应用图标">
+
 # SanZip
 
-使用 SwiftUI、AppKit 和系统 Liquid Glass 构建的 macOS 压缩工具，支持 macOS 26 及以上版本。开发者为[老三](http://www.577622.xyz)。
+**原生、轻巧、安全的 macOS 压缩工具**
 
-## 使用
+使用 SwiftUI 与 Liquid Glass 构建，内置 7-Zip 引擎，无需安装其他依赖。
 
-将 SanZip.app 放到用户的“应用程序”文件夹后启动一次。应用内置独立的 7-Zip 引擎，运行时无需安装 Homebrew 或其他解压软件。
+![版本](https://img.shields.io/badge/版本-1.0-1798FF) ![平台](https://img.shields.io/badge/macOS-26%2B-0665EC?logo=apple&logoColor=white) ![Swift](https://img.shields.io/badge/Swift-6.2%2B-F05138?logo=swift&logoColor=white) ![架构](https://img.shields.io/badge/架构-arm64%20%7C%20x86__64-41BADF) ![引擎](https://img.shields.io/badge/7--Zip-26.07-1762AD)
 
-- 将文件或文件夹拖入首页，或按 ⌘N 新建压缩包。可以混合添加文件和文件夹，支持 7z、ZIP 和仅打包的 TAR。保存位置应在待压缩文件夹之外。
-- 7z 可同时加密内容和文件名，支持中文密码。ZIP 使用 AES-256，文件名仍可见，创建密码需使用可打印的 ASCII 字符。密码经标准输入交给 7-Zip，不写入命令行和任务记录。
-- 拖入单个压缩包或按 ⌘O 打开。双击目录逐级浏览，使用搜索框查找任意层级的文件。选中项目后可右键解压，保留相对路径。按 ⌘T 校验完整性，按 ⌘E 全部解压。
-- 在访达右键菜单的“服务”中选择“用 SanZip 压缩…”、“用 SanZip 查看压缩包”或“用 SanZip 解压到同名文件夹”。多选解压会依次处理各压缩包。也可在访达的“打开方式”中单次选用 SanZip。
-- 通过 ⌘, 打开设置，在“默认打开方式”中勾选所需格式，点击关联按钮并按系统提示确认。可以选择从访达打开后预览内容或直接解压。设置页会重新读取系统关联。若原应用仍在原位置，可点击“恢复”切回之前的应用。
-- “最近任务”最多保留 30 条本机记录。在“通用”中可清空记录或关闭记录功能，文件会保留在磁盘上。
+[功能特性](#功能特性) · [安装](#安装) · [使用指南](#使用指南) · [安全设计](#安全设计) · [从源码构建](#从源码构建) · [常见问题](#常见问题) · [参与贡献](#参与贡献)
 
-## 文件处理
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/home-dark.png">
+  <img src="docs/home-light.png" width="780" alt="SanZip 首页，可拖放文件或打开压缩包">
+</picture>
 
-压缩和解压均先写入目标位置中的独立临时目录，成功后再移至最终位置。重名时自动编号，取消或失败会清理本次临时输出。解压始终创建新文件夹，避免将不同压缩包的内容混在一起。
+</div>
 
-7-Zip 子进程的写入范围受 macOS 沙盒配置限制。工具会拒绝越界路径、不受支持的特殊文件及危险链接，并保留下载文件的隔离信息。极大目录的预览受 64 MiB 目录文本上限约束。对于 .tar.gz、.tar.xz 等多层压缩文件，可逐层打开和解压。
+---
 
-## 构建环境
+SanZip 可以创建 7z、ZIP 和 TAR，也可以浏览、校验和解压常见的压缩格式。它与访达集成，解压前即可查看内容，只取出需要的文件。所有操作都在本机完成，应用自身不含联网代码。
 
-安装包含 Swift 6.2 及 macOS 26 SDK 或更高版本的 Xcode 或 Command Line Tools。在项目根目录运行以下命令。
+## 功能特性
+
+- **拖放即用**：拖入文件开始压缩，拖入压缩包直接浏览。文件和文件夹可以混合添加。
+- **先看后解**：逐级浏览目录，搜索任意层级的文件，只解压选中的项目并保留相对路径。
+- **AES-256 加密**：支持 7z 与 ZIP 加密，7z 可同时隐藏文件名并使用中文密码。
+- **完整性校验**：无需解压即可检查压缩包是否损坏。
+- **访达集成**：提供右键服务、“打开方式”和按格式设置的默认应用，可一键恢复原来的关联。
+- **批量解压**：在访达中多选压缩包，依次解压到各自的同名文件夹。
+- **不覆盖文件**：重名时自动编号，取消或失败时清理临时输出。
+- **原生体验**：适配深色模式、键盘操作和系统“减少动态效果”设置。首页的拉链文件夹里还藏着六种小动画。
+
+## 界面预览
+
+| 新建压缩包 | 浏览压缩包 |
+| :---: | :---: |
+| <img src="docs/compose.png" alt="新建压缩包界面，可选择格式、压缩级别和密码"> | <img src="docs/browse.png" alt="压缩包浏览界面，可搜索、校验和解压"> |
+
+## 格式支持
+
+| 格式 | 创建 | 浏览与解压 | 加密 |
+| --- | :---: | :---: | --- |
+| 7z | 支持 | 支持 | AES-256，内容与文件名 |
+| ZIP | 支持 | 支持 | AES-256，仅内容 |
+| TAR | 支持（仅打包） | 支持 | 不适用 |
+| RAR | — | 支持 | 可打开加密文件 |
+| GZ、BZ2、XZ、ZST、LZMA、LZ | — | 支持 | 不适用 |
+| TGZ、TBZ、TBZ2、TXZ | — | 支持，需逐层打开 | 不适用 |
+| CAB、CPIO、XAR、WIM | — | 支持 | 不适用 |
+
+ISO、JAR、APK、DEB、RPM 及 `.001` 分卷等文件也可以尝试打开，实际支持情况取决于 7-Zip 引擎。
+
+创建 7z 和 ZIP 时，可选择仅存储、快速、标准、高压缩率或极限压缩五个级别。
+
+## 安装
+
+**系统要求**：macOS 26 或更高版本，Apple 芯片或 Intel 处理器。
+
+目前尚未发布预编译版本，请从源码构建：
+
+```bash
+git clone https://github.com/laosan577622/SanZipForMac.git
+```
+
+```bash
+cd SanZipForMac && swift Build.swift
+```
+
+构建完成后，将 `dist/SanZip.app` 拖入“应用程序”文件夹并启动一次，系统随后会注册访达服务和文件关联。工具链要求见[从源码构建](#从源码构建)。
+
+## 使用指南
+
+### 压缩
+
+1. 将文件或文件夹拖入首页，或按 <kbd>⌘</kbd> <kbd>N</kbd> 选择。
+2. 选择格式和压缩级别，按需设置密码。
+3. 点击“压缩…”并选择保存位置。该位置应在待压缩的文件夹之外。
+
+ZIP 密码仅支持英文字母、数字、空格和半角符号。如需使用中文密码或隐藏文件名，请选择 7z。
+
+### 浏览与解压
+
+1. 拖入一个压缩包，或按 <kbd>⌘</kbd> <kbd>O</kbd> 打开。
+2. 双击文件夹逐级浏览，或用搜索框查找。
+3. 选中需要的项目后解压，或按 <kbd>⌘</kbd> <kbd>E</kbd> 全部解压。
+
+每次解压都会新建文件夹，不同压缩包的内容不会混在一起。
+
+### 在访达中使用
+
+选中文件后，在右键菜单的“服务”中选择：
+
+| 菜单项 | 作用 |
+| --- | --- |
+| 用 SanZip 压缩… | 将所选项目加入新建压缩包 |
+| 用 SanZip 查看压缩包 | 浏览单个压缩包的内容 |
+| 用 SanZip 解压到同名文件夹 | 在原位置解压，支持多选 |
+
+如需双击压缩包时使用 SanZip，请按 <kbd>⌘</kbd> <kbd>,</kbd> 打开设置，在“默认打开方式”中勾选格式并完成关联。双击后的行为可设为预览内容或直接解压。
+
+### 键盘快捷键
+
+| 快捷键 | 操作 |
+| --- | --- |
+| <kbd>⌘</kbd> <kbd>N</kbd> | 新建压缩包 |
+| <kbd>⌘</kbd> <kbd>O</kbd> | 打开压缩包 |
+| <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>O</kbd> | 向当前列表添加文件 |
+| <kbd>⌘</kbd> <kbd>E</kbd> | 全部解压 |
+| <kbd>⌘</kbd> <kbd>T</kbd> | 校验压缩包 |
+| <kbd>⌘</kbd> <kbd>F</kbd> | 搜索压缩包 |
+| <kbd>⌘</kbd> <kbd>↑</kbd> | 返回上一级目录 |
+| <kbd>⌘</kbd> <kbd>[</kbd> | 返回上一页 |
+| <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>H</kbd> | 在首页打开最近任务 |
+| <kbd>⌘</kbd> <kbd>,</kbd> | 打开设置 |
+| <kbd>Esc</kbd> | 取消当前任务 |
+
+## 安全设计
+
+压缩包可能来自不可信的来源，SanZip 在处理过程中设置了多层防护：
+
+| 防护 | 说明 |
+| --- | --- |
+| 进程隔离 | 7-Zip 在独立子进程中运行，由 macOS 沙盒配置禁止联网，写入范围限于本次任务的临时目录 |
+| 路径检查 | 拒绝绝对路径、包含 `..` 的越界路径和层级过深的目录 |
+| 链接检查 | 遇到指向目标文件夹之外的符号链接、硬链接或特殊文件时停止解压 |
+| 原子写入 | 先写入临时目录，检查通过后再移至最终位置，不覆盖已有文件 |
+| 隔离标记 | 将下载文件的隔离信息传递给解压出的文件，保留 Gatekeeper 检查 |
+| 密码处理 | 密码通过标准输入传给引擎，不出现在命令行参数和任务记录中 |
+| 供应链校验 | 构建时使用固定版本的官方 7-Zip，并核对 SHA-256 |
+
+**隐私**：最近任务仅保存在本机，最多 30 条，可随时清空或关闭。
+
+## 从源码构建
+
+### 环境要求
+
+- macOS 26 或更高版本
+- 包含 Swift 6.2 和 macOS 26 SDK（或更高版本）的 Xcode 或 Command Line Tools
+- 首次构建需要联网，以下载 7-Zip 引擎
+
+### 构建命令
 
 | 命令 | 用途 |
 | --- | --- |
-| `swift Build.swift` | 生成当前处理器架构的 `dist/SanZip.app` 和带版本与架构标识的 ZIP 包 |
-| `swift Build.swift --debug` | 打包调试版应用 |
-| `swift Build.swift --engine` | 单独准备当前处理器架构的 7-Zip 引擎 |
-| `swift Build.swift --icon` | 生成 SwiftUI 绘制的多分辨率应用图标 |
+| `swift Build.swift` | 构建发布版，生成 `dist/SanZip.app` 和对应架构的 ZIP 包 |
+| `swift Build.swift --debug` | 构建调试版应用 |
+| `swift Build.swift --engine` | 仅准备 7-Zip 引擎 |
+| `swift Build.swift --icon` | 准备引擎并生成应用图标 |
 
-首次构建需联网，官方引擎下载包缓存在 `.build/vendor`，后续构建会重新核对 SHA-256。构建脚本对引擎和应用进行本地 ad hoc 签名并校验。此构建不含 Developer ID 签名及 Apple 公证。若要对外分发，需另行完成相应签名和公证流程。
+脚本按当前处理器架构构建，不生成通用二进制。引擎下载包缓存在 `.build/vendor`，每次构建都会重新校验。
 
-## 第三方组件
+> [!NOTE]
+> 构建产物使用本地 ad hoc 签名，不含 Developer ID 签名和 Apple 公证。对外分发前，需自行完成签名与公证。
 
-SanZip 通过独立进程调用 [7-Zip 26.07](https://github.com/ip7z/7zip/releases/tag/26.07) 的 macOS 版 `7zz`，版权归 Igor Pavlov 及相关贡献者所有。7-Zip 主要使用 GNU LGPL 2.1 或更高版本，部分代码适用 BSD 许可和 unRAR 限制。请参阅随附发行包的 License.txt 和[对应源代码](https://github.com/ip7z/7zip/tree/26.07)。RAR 只用于读取和解压。
+### 项目结构
+
+```text
+SanZipForMac
+├── Build.swift            构建、打包与签名脚本
+├── Package.swift          Swift Package 配置
+├── Resources/             Info.plist、访达服务与文件类型声明
+├── Sources
+│   ├── SanZip/            SwiftUI 界面、任务状态与文件关联
+│   ├── SanZipCore/        压缩引擎封装、目录索引与安全检查
+│   └── SystemArchive/     系统 libarchive 的模块声明
+├── Tools/                 应用图标生成工具
+└── docs/                  文档图片
+```
+
+### 架构
+
+```mermaid
+flowchart LR
+    Finder[访达服务与文件关联] --> App
+    App[SanZip 界面与任务状态] --> Core[SanZipCore]
+    Core -->|沙盒子进程| Engine[7-Zip 26.07]
+    Core -->|LZIP 解码| Lib[系统 libarchive]
+    Engine --> Stage[独立临时目录]
+    Lib --> Stage
+    Stage -->|检查后移动| Output[目标位置]
+```
+
+`SanZipCore` 不依赖界面层。7-Zip 无法识别 LZIP 封装，因此该格式由系统自带的 libarchive 解码。
+
+## 常见问题
+
+<details>
+<summary><b>右键菜单中没有 SanZip</b></summary>
+
+请确认 SanZip 已放入“应用程序”文件夹并至少启动过一次。如果仍未出现，请在“系统设置 → 键盘 → 键盘快捷键 → 服务”中检查对应项目是否启用。
+
+</details>
+
+<details>
+<summary><b>系统提示无法验证开发者</b></summary>
+
+本地构建的应用没有经过 Apple 公证，拷贝到其他 Mac 后可能会被拦截。确认来源可信后，可在“系统设置 → 隐私与安全性”中选择仍要打开。
+
+</details>
+
+<details>
+<summary><b>打开 .tar.gz 后只看到一个 .tar 文件</b></summary>
+
+这类文件有两层封装。请先解压外层，再打开得到的 `.tar` 文件。
+
+</details>
+
+<details>
+<summary><b>为什么不能创建 RAR</b></summary>
+
+RAR 压缩算法受专有许可限制，7-Zip 引擎只提供读取和解压功能。
+
+</details>
+
+<details>
+<summary><b>如何恢复原来的默认应用</b></summary>
+
+打开“设置 → 默认打开方式”，点击对应格式旁的“恢复”。原应用需要仍在关联时的位置。
+
+</details>
+
+## 已知限制
+
+- 界面目前仅提供简体中文。
+- 目录信息超过 64 MiB 的压缩包无法预览。
+- `.tar.gz`、`.tar.xz` 等多层压缩文件需要逐层解压。
+- 包含硬链接或特殊文件的压缩包会被拒绝解压。
+
+## 参与贡献
+
+欢迎通过 [Issues](https://github.com/laosan577622/SanZipForMac/issues) 反馈问题和提出建议，也欢迎提交 Pull Request。
+
+**反馈问题时**，请附上 macOS 版本、处理器架构、压缩包格式、复现步骤和完整的错误提示。请勿上传包含隐私内容的压缩包或密码。
+
+**提交代码时**：
+
+1. 从 `main` 创建分支，每个提交只包含一项独立改动。
+2. 运行 `swift Build.swift`，确认构建和签名校验通过。
+3. 项目暂无自动化测试，请手动验证受影响的压缩、浏览、校验和解压流程。
+4. 在 Pull Request 中说明改动原因和验证方式，界面改动请附上截图。
+
+## 许可与致谢
+
+本仓库尚未附带开源许可证。
+
+SanZip 通过独立进程调用 [7-Zip 26.07](https://github.com/ip7z/7zip/releases/tag/26.07)，版权归 Igor Pavlov 及相关贡献者所有。7-Zip 主要采用 GNU LGPL 2.1 或更高版本，部分代码适用 BSD 许可和 unRAR 限制。完整条款见应用内的“设置 → 通用 → 查看许可”，对应源代码见 [ip7z/7zip](https://github.com/ip7z/7zip/tree/26.07)。
+
+---
+
+<div align="center">
+
+由[老三](http://www.577622.xyz)开发与维护
+
+</div>
