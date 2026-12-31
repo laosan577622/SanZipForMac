@@ -60,7 +60,7 @@ ISO、JAR、APK、DEB、RPM 及 `.001` 分卷等文件也可以尝试打开，�
 
 **系统要求**：macOS 26 或更高版本，Apple 芯片或 Intel 处理器。
 
-可在 [Releases](https://github.com/laosan577622/SanZipForMac/releases) 中下载对应架构的 ZIP 包（Apple 芯片选 `arm64`，Intel 选 `x86_64`）。解压后将 `SanZip.app` 拖入“应用程序”文件夹。如无适合的版本，可从源码构建。
+Apple 芯片用户可在 [Releases](https://github.com/laosan577622/SanZipForMac/releases) 中下载 `arm64` ZIP 包，解压后将 `SanZip.app` 拖入“应用程序”文件夹。Intel 用户或需要自行构建的用户可从源码构建。
 
 ```bash
 git clone https://github.com/laosan577622/SanZipForMac.git
@@ -158,7 +158,7 @@ ZIP 密码仅支持英文字母、数字、空格和半角符号。如需使用�
 
 ### 自动发布
 
-向任意分支推送时，[GitHub Actions](.github/workflows/macos-release.yml) 会逐条检查本次推送的提交信息。例如 `v1.0.0 -build` 和 `v1.0.0-build` 都会以 `v1.0.0` 为标签，构建该提交对应的 Apple 芯片版和 Intel 版。两个 ZIP 包齐全后才会发布到同一个 Release。
+向任意分支推送时，[GitHub Actions](.github/workflows/macos-release.yml) 会逐条检查本次推送的提交信息。例如 `v1.0.0 -build` 和 `v1.0.0-build` 都会以 `v1.0.0` 为标签，构建对应提交并发布 Release。自动发布仅打包 Apple 芯片版（`arm64`）。
 
 标签取自完整提交信息，移除 `-build` 后去掉首尾空白。请使用未占用的合法 Git 标签。若剩余内容为空、含空格或换行等非法字符，工作流会警告并跳过该提交。
 
