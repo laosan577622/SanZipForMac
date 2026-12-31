@@ -94,6 +94,7 @@ func bundle() throws {
     for (source, name) in [(products.appendingPathComponent("SanZip"), "MacOS/SanZip"),
                            (root.appendingPathComponent("Resources/Info.plist"), "Info.plist"),
                            (vendor.appendingPathComponent("7zz"), "Helpers/7zz"),
+                           (root.appendingPathComponent("LICENSE"), "Resources/SanZip-License.txt"),
                            (vendor.appendingPathComponent("License.txt"), "Resources/License.txt"),
                            (vendor.appendingPathComponent("SanZip.icns"), "Resources/SanZip.icns")] {
         try fm.copyItem(at: source, to: contents.appendingPathComponent(name))

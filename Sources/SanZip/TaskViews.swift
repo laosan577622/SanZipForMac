@@ -198,7 +198,7 @@ struct Preferences: View {
             Tab("通用", systemImage: "gearshape") { general }
             Tab("默认打开方式", systemImage: "doc.badge.gearshape.fill") { AssociationView() }
         }
-        .frame(width: 500, height: 466)
+        .frame(width: 500, height: 520)
     }
 
     private var general: some View {
@@ -221,14 +221,21 @@ struct Preferences: View {
             }
             Section("关于") {
                 LabeledContent("SanZip 1.0", value: "老三 · www.577622.xyz")
+                LabeledContent("GPL-3.0 许可，不提供任何担保") {
+                    Button("查看许可") { openLicense("SanZip-License") }
+                        .accessibilityLabel("查看 SanZip 许可")
+                }
                 LabeledContent("7-Zip 26.07") {
-                    Button("查看许可") {
-                        if let license = Bundle.main.url(forResource: "License", withExtension: "txt") {
-                            NSWorkspace.shared.open(license)
-                        }
-                    }
+                    Button("查看许可") { openLicense("License") }
+                        .accessibilityLabel("查看 7-Zip 许可")
                 }
             }
         }.formStyle(.grouped)
+    }
+
+    private func openLicense(_ name: String) {
+        if let license = Bundle.main.url(forResource: name, withExtension: "txt") {
+            NSWorkspace.shared.open(license)
+        }
     }
 }
