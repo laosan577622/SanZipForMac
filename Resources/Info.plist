@@ -34,6 +34,59 @@
     <string>NSApplication</string>
     <key>NSHumanReadableCopyright</key>
     <string>© 老三 · www.577622.xyz</string>
+    <key>NSServices</key>
+    <array>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict><key>default</key><string>用 SanZip 压缩…</string></dict>
+            <key>NSMessage</key><string>handleFiles</string>
+            <key>NSUserData</key><string>compose</string>
+            <key>NSPortName</key><string>SanZip</string>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.item</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict><key>default</key><string>用 SanZip 解压到同名文件夹</string></dict>
+            <key>NSMessage</key><string>handleFiles</string>
+            <key>NSUserData</key><string>extract</string>
+            <key>NSPortName</key><string>SanZip</string>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.archive</string>
+                <string>public.zip-archive</string>
+                <string>org.7-zip.7-zip-archive</string>
+                <string>com.rarlab.rar-archive</string>
+                <string>public.tar-archive</string>
+                <string>org.gnu.gnu-zip-archive</string>
+                <string>public.bzip2-archive</string>
+                <string>org.tukaani.xz-archive</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict><key>default</key><string>用 SanZip 查看压缩包</string></dict>
+            <key>NSMessage</key><string>handleFiles</string>
+            <key>NSUserData</key><string>preview</string>
+            <key>NSPortName</key><string>SanZip</string>
+            <key>NSRequiredContext</key><dict/>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.archive</string>
+                <string>public.zip-archive</string>
+                <string>org.7-zip.7-zip-archive</string>
+                <string>com.rarlab.rar-archive</string>
+                <string>public.tar-archive</string>
+                <string>org.gnu.gnu-zip-archive</string>
+                <string>public.bzip2-archive</string>
+                <string>org.tukaani.xz-archive</string>
+            </array>
+        </dict>
+    </array>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

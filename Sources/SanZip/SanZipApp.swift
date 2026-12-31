@@ -49,7 +49,44 @@ struct SanZipApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc(handleFiles:userData:error:)
+    func handleFiles(_ board: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let legacy = board.propertyList(forType: .init("NSFilenamesPboardType")) as? [String] ?? []
+        let urls = legacy.count > files.count ? legacy.map { URL(fileURLWithPath: $0) } : files
+        guard !urls.isEmpty else {
+            error.pointee = "请在访达中选择文件或文件夹。"
+            return
+        }
+        let model = Workspace.shared
+        let window = NSApp.windows.first { $0.identifier?.rawValue == "main" } ?? NSApp.mainWindow
+        window?.deminiaturize(nil)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        guard !model.busy, model.passwordRequest == nil, window?.attachedSheet == nil else {
+            error.pointee = "请先完成或取消 SanZip 中的当前操作。"
+            return
+        }
+        switch userData {
+        case "compose":
+            model.add(urls, appending: model.screen == .compose)
+        case "extract":
+            model.home()
+            model.run(.extractHere(urls[...]))
+        case "preview":
+            guard urls.count == 1 else {
+                model.errorMessage = "请一次选择一个压缩包进行预览。"
+                return
+            }
+            model.run(.inspect(urls[0]))
+        default:
+            error.pointee = "无法识别所选服务。"
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -115,6 +152,7 @@ struct MainWindow: View {
                     .help(model.title)
             }.sharedBackgroundVisibility(.hidden)
             if !model.busy {
+                ToolbarSpacer(.flexible, placement: .primaryAction)
                 ToolbarItemGroup(placement: .primaryAction) {
                     if model.screen == .home {
                         Button("最近任务", systemImage: "clock.arrow.circlepath") { model.screen = .history }
@@ -197,6 +235,13 @@ struct Welcome: View {
             }
             .padding(.bottom, 50)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .contentShape(.rect)
+        .contextMenu {
+            Button("新建压缩包…", systemImage: "plus") { model.chooseSources() }
+            Button("打开压缩包…", systemImage: "folder") { model.chooseArchive() }
+            Divider()
+            Button("最近任务", systemImage: "clock.arrow.circlepath") { model.screen = .history }
         }
     }
 }

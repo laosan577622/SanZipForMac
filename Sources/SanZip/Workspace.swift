@@ -32,6 +32,7 @@ enum Operation {
     case inspect(URL)
     case compress(URL)
     case extract(URL, Set<String>)
+    case extractHere(ArraySlice<URL>)
     case verify
 
     var title: String {
@@ -39,6 +40,7 @@ enum Operation {
         case .inspect: "正在读取目录"
         case .compress: "正在压缩"
         case .extract: "正在解压"
+        case .extractHere(let files): files.count > 1 ? "正在解压（剩余 \(files.count) 项）" : "正在解压"
         case .verify: "正在校验"
         }
     }
@@ -251,7 +253,7 @@ final class Workspace {
         guard !busy else { return }
         let key: String?
         switch operation {
-        case .inspect: key = password
+        case .inspect, .extractHere: key = password
         case .compress: key = creationPassword.isEmpty || format == .tar ? nil : creationPassword
         case .extract, .verify:
             guard let archive else { return }
@@ -272,6 +274,8 @@ final class Workspace {
             }
         }
         task = Task {
+            var retry = operation
+            var triedKey = key
             defer {
                 job = nil
                 currentID = nil
@@ -301,6 +305,22 @@ final class Workspace {
                     let output = try await engine.extract(archive, to: parent, selection: paths, password: key, progress: update)
                     archivePassword = key
                     finish(.extract, output)
+                case .extractHere(var files):
+                    while let url = files.first {
+                        try Task.checkCancellation()
+                        retry = .extractHere(files)
+                        job = retry
+                        progress = nil
+                        let index = try await engine.inspect(url, password: triedKey)
+                        if index.encrypted && triedKey == nil { throw ArchiveError.needsPassword }
+                        let output = try await engine.extract(index, to: url.deletingLastPathComponent(),
+                                                              password: triedKey, progress: update)
+                        archive = index
+                        archivePassword = triedKey
+                        files = files.dropFirst()
+                        finish(.extract, output, revealWhenDone: files.isEmpty)
+                        triedKey = nil
+                    }
                 case .verify:
                     guard let archive else { return }
                     try await engine.verify(archive.url, password: key, progress: update)
@@ -314,10 +334,13 @@ final class Workspace {
                     errorMessage = "无法使用此密码创建压缩包，请检查密码和格式。"
                 } else {
                     archivePassword = nil
-                    passwordRequest = .unlock(operation, failed: key != nil)
+                    passwordRequest = .unlock(retry, failed: triedKey != nil)
                 }
             } catch {
-                errorMessage = error.localizedDescription
+                if case .extractHere(let files) = retry, let file = files.first {
+                    errorMessage = "「\(file.lastPathComponent)」解压失败。\(error.localizedDescription)" +
+                        (files.count > 1 ? "\n另有 \(files.count - 1) 个压缩包尚未处理。" : "")
+                } else { errorMessage = error.localizedDescription }
             }
         }
     }
@@ -334,7 +357,7 @@ final class Workspace {
         return .terminateLater
     }
 
-    private func finish(_ kind: Record.Kind, _ url: URL) {
+    private func finish(_ kind: Record.Kind, _ url: URL, revealWhenDone: Bool = true) {
         let record = Record(kind: kind, url: url)
         if defaults.bool(forKey: Setting.history) {
             history.insert(record, at: 0)
@@ -342,7 +365,7 @@ final class Workspace {
             defaults.set(try? JSONEncoder().encode(history), forKey: Setting.records)
         }
         screen = .result(record)
-        if kind != .verify && defaults.bool(forKey: Setting.reveal) { reveal(url) }
+        if kind != .verify && revealWhenDone && defaults.bool(forKey: Setting.reveal) { reveal(url) }
     }
 
     func clearHistory() {
