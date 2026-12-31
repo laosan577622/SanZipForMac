@@ -78,9 +78,56 @@ func buildIcon() throws {
     guard process.terminationStatus == 0 else { throw BuildError("无法生成应用图标") }
 }
 
+func bundle() throws {
+    let args = ["build", "-c", configuration]
+    try run("swift", args + ["--product", "SanZip"])
+    let output = try run("swift", args + ["--show-bin-path"], capture: true)
+    let products = URL(fileURLWithPath: String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    let dist = root.appendingPathComponent("dist")
+    let staging = dist.appendingPathComponent(".pack-" + UUID().uuidString)
+    let app = staging.appendingPathComponent("SanZip.app")
+    let contents = app.appendingPathComponent("Contents")
+    defer { try? fm.removeItem(at: staging) }
+    for folder in ["MacOS", "Helpers", "Resources"] {
+        try fm.createDirectory(at: contents.appendingPathComponent(folder), withIntermediateDirectories: true)
+    }
+    for (source, name) in [(products.appendingPathComponent("SanZip"), "MacOS/SanZip"),
+                           (root.appendingPathComponent("Resources/Info.plist"), "Info.plist"),
+                           (vendor.appendingPathComponent("7zz"), "Helpers/7zz"),
+                           (vendor.appendingPathComponent("License.txt"), "Resources/License.txt"),
+                           (vendor.appendingPathComponent("SanZip.icns"), "Resources/SanZip.icns")] {
+        try fm.copyItem(at: source, to: contents.appendingPathComponent(name))
+    }
+    let signing = ["--force", "--sign", "-", "--timestamp=none"]
+    try run("codesign", signing + [contents.appendingPathComponent("Helpers/7zz").path])
+    try run("codesign", signing + [app.path])
+    try run("codesign", ["--verify", "--deep", "--strict", app.path])
+    func publish(_ item: URL) throws {
+        let final = dist.appendingPathComponent(item.lastPathComponent)
+        if fm.fileExists(atPath: final.path) {
+            _ = try fm.replaceItemAt(final, withItemAt: item, options: .usingNewMetadataOnly)
+        } else {
+            try fm.moveItem(at: item, to: final)
+        }
+        print(final.path)
+    }
+    if configuration == "release" {
+        #if arch(arm64)
+        let arch = "arm64"
+        #else
+        let arch = "x86_64"
+        #endif
+        let zip = staging.appendingPathComponent("SanZip-1.0-\(arch).zip")
+        try run("ditto", ["-c", "-k", "--norsrc", "--keepParent", app.path, zip.path])
+        try publish(zip)
+    }
+    try publish(app)
+}
+
 do {
     try prepareEngine()
     if !options.contains("--engine") { try buildIcon() }
+    if options.isDisjoint(with: ["--engine", "--icon"]) { try bundle() }
 } catch {
     FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
     exit(1)

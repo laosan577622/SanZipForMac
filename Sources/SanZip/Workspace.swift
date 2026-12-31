@@ -1,0 +1,360 @@
+import AppKit
+import Observation
+import SanZipCore
+import UniformTypeIdentifiers
+
+struct Record: Codable, Identifiable, Hashable {
+    enum Kind: String, Codable {
+        case create = "压缩完成"
+        case extract = "解压完成"
+        case verify = "校验通过"
+
+        var symbol: String {
+            switch self {
+            case .create: "archivebox"
+            case .extract: "folder"
+            case .verify: "checkmark.shield"
+            }
+        }
+    }
+
+    var id = UUID()
+    var date = Date()
+    let kind: Kind
+    let url: URL
+}
+
+enum Screen: Hashable {
+    case home, compose, preview, history, result(Record)
+}
+
+enum Operation {
+    case inspect(URL)
+    case compress(URL)
+    case extract(URL, Set<String>)
+    case verify
+
+    var title: String {
+        switch self {
+        case .inspect: "正在读取目录"
+        case .compress: "正在压缩"
+        case .extract: "正在解压"
+        case .verify: "正在校验"
+        }
+    }
+}
+
+enum PasswordRequest: Identifiable {
+    case set
+    case unlock(Operation, failed: Bool)
+    var id: Int { switch self { case .set: 0; case .unlock: 1 } }
+}
+
+enum Setting {
+    static let format = "archiveFormat"
+    static let level = "compressionLevel"
+    static let history = "keepHistory"
+    static let reveal = "revealOutput"
+    static let records = "recentRecords"
+}
+
+struct InputFile: Identifiable, Hashable {
+    let url: URL
+    let isFolder: Bool
+    let bytes: Int64?
+    var id: URL { url }
+    var name: String { url.lastPathComponent }
+    var base: String { isFolder ? name : url.deletingPathExtension().lastPathComponent }
+
+    init(_ url: URL) {
+        self.url = url
+        let info = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+        isFolder = info?.isDirectory ?? url.hasDirectoryPath
+        bytes = isFolder ? nil : info?.fileSize.map(Int64.init)
+    }
+}
+
+@MainActor @Observable
+final class Workspace {
+    static let shared = Workspace()
+    private static let archiveTypes: Set<String> = [
+        "7z", "zip", "rar", "tar", "gz", "bz2", "bzip2", "xz", "tgz", "tbz", "tbz2", "txz", "zst",
+        "lzma", "lz", "cab", "iso", "wim", "ar", "xar", "jar", "apk", "deb", "rpm", "cpio", "001"
+    ]
+    private let engine = SevenZip()
+    private let defaults = UserDefaults.standard
+    private var task: Task<Void, Never>?
+    private var currentID: UUID?
+    private var archivePassword: String?
+    private var pendingQuit = false
+    var screen = Screen.home
+    var sources = [InputFile]()
+    var inputSelection = Set<URL>()
+    var format = ArchiveFormat.sevenZip
+    var level = CompressionLevel.balanced
+    var creationPassword = ""
+    var archive: ArchiveIndex?
+    var folder = ""
+    var query = ""
+    var selection = Set<String>()
+    var history = [Record]()
+    var passwordRequest: PasswordRequest?
+    var errorMessage: String?
+    var job: Operation?
+    var progress: Double?
+    var cancelling = false
+
+    var busy: Bool { job != nil }
+    var title: String {
+        if let job { return job.title }
+        switch screen {
+        case .home, .result: return "SanZip"
+        case .compose: return "新建压缩包"
+        case .preview: return archive?.url.lastPathComponent ?? "压缩包"
+        case .history: return "最近任务"
+        }
+    }
+
+    init() {
+        defaults.register(defaults: [Setting.format: ArchiveFormat.sevenZip.rawValue,
+                                     Setting.level: CompressionLevel.balanced.rawValue,
+                                     Setting.history: true, Setting.reveal: false])
+        if defaults.bool(forKey: Setting.history), let data = defaults.data(forKey: Setting.records),
+           let records = try? JSONDecoder().decode([Record].self, from: data) {
+            history = records
+        }
+    }
+
+    func home() {
+        guard !busy else { return }
+        sources = []
+        inputSelection = []
+        creationPassword = ""
+        archivePassword = nil
+        archive = nil
+        folder = ""
+        query = ""
+        selection = []
+        screen = .home
+    }
+
+    func back() {
+        if case .result(let record) = screen, record.kind != .create, archive != nil {
+            screen = .preview
+        } else { home() }
+    }
+
+    func chooseSources(appending: Bool = false) {
+        guard !busy else { return }
+        let panel = NSOpenPanel()
+        panel.title = "选择要压缩的项目"
+        panel.prompt = "添加"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.resolvesAliases = false
+        present(panel) { [self] in add(panel.urls, appending: appending) }
+    }
+
+    func chooseArchive() {
+        guard !busy else { return }
+        let panel = NSOpenPanel()
+        panel.title = "打开压缩包"
+        panel.prompt = "打开"
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        present(panel) { [self] in
+            if let url = panel.url { run(.inspect(url)) }
+        }
+    }
+
+    private func present(_ panel: NSSavePanel, accept: @escaping @MainActor () -> Void) {
+        if let window = NSApp.mainWindow {
+            panel.beginSheetModal(for: window) { if $0 == .OK { accept() } }
+        } else if panel.runModal() == .OK { accept() }
+    }
+
+    func accept(_ urls: [URL]) {
+        guard !busy, passwordRequest == nil else {
+            errorMessage = "请先完成或取消当前操作。"
+            return
+        }
+        let files = urls.filter(\.isFileURL)
+        guard !files.isEmpty else { return }
+        if screen != .compose, files.count == 1, let first = files.first,
+           Self.archiveTypes.contains(first.pathExtension.lowercased()), !InputFile(first).isFolder {
+            run(.inspect(first))
+        } else {
+            add(files, appending: screen == .compose)
+        }
+    }
+
+    func add(_ urls: [URL], appending: Bool) {
+        guard !busy, !urls.isEmpty else { return }
+        if !appending {
+            home()
+            format = ArchiveFormat(rawValue: defaults.string(forKey: Setting.format) ?? "") ?? .sevenZip
+            level = CompressionLevel(rawValue: defaults.integer(forKey: Setting.level)) ?? .balanced
+        }
+        var existing = Set(sources.map { $0.url.standardizedFileURL.path })
+        for url in urls where existing.insert(url.standardizedFileURL.path).inserted {
+            sources.append(InputFile(url))
+        }
+        screen = .compose
+    }
+
+    func remove(_ urls: Set<URL>) {
+        sources.removeAll { urls.contains($0.url) }
+        inputSelection.subtract(urls)
+    }
+
+    func saveArchive() {
+        guard let first = sources.first, !busy else { return }
+        let panel = NSSavePanel()
+        panel.title = "保存压缩包"
+        panel.prompt = "压缩"
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.directoryURL = first.url.deletingLastPathComponent()
+        let name = sources.count == 1 ? first.base : "归档"
+        panel.nameFieldStringValue = name + "." + format.rawValue
+        if let type = UTType(filenameExtension: format.rawValue) { panel.allowedContentTypes = [type] }
+        panel.message = "如果已有同名文件，SanZip 会自动为新文件编号。"
+        present(panel) { [self] in
+            guard var url = panel.url else { return }
+            if url.pathExtension.lowercased() != format.rawValue { url.appendPathExtension(format.rawValue) }
+            run(.compress(url))
+        }
+    }
+
+    func chooseDestination(for paths: Set<String>) {
+        guard let archive, !busy else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.directoryURL = archive.url.deletingLastPathComponent()
+        panel.prompt = "解压"
+        panel.message = "将在所选位置新建「\(archive.url.deletingPathExtension().lastPathComponent)」文件夹。重名时自动编号。"
+        present(panel) { [self] in
+            if let url = panel.url { run(.extract(url, paths)) }
+        }
+    }
+
+    func navigate(to path: String) {
+        selection = []
+        query = ""
+        folder = path
+    }
+
+    func run(_ operation: Operation, password: String? = nil) {
+        guard !busy else { return }
+        let key: String?
+        switch operation {
+        case .inspect: key = password
+        case .compress: key = creationPassword.isEmpty || format == .tar ? nil : creationPassword
+        case .extract, .verify:
+            guard let archive else { return }
+            key = password ?? archivePassword
+            if archive.encrypted && key == nil {
+                passwordRequest = .unlock(operation, failed: false)
+                return
+            }
+        }
+        let id = UUID()
+        currentID = id
+        job = operation
+        progress = nil
+        let update: ProgressHandler = { [weak self] fraction in
+            Task { @MainActor [weak self] in
+                guard self?.currentID == id else { return }
+                self?.progress = fraction
+            }
+        }
+        task = Task {
+            defer {
+                job = nil
+                currentID = nil
+                cancelling = false
+                task = nil
+                if pendingQuit { NSApp.reply(toApplicationShouldTerminate: true) }
+            }
+            do {
+                switch operation {
+                case .inspect(let url):
+                    let index = try await engine.inspect(url, password: key)
+                    try Task.checkCancellation()
+                    archive = index
+                    archivePassword = key
+                    creationPassword = ""
+                    sources = []
+                    navigate(to: "")
+                    screen = .preview
+                case .compress(let url):
+                    let output = try await engine.create(sources.map(\.url), at: url, format: format, level: level,
+                                                         password: key, progress: update)
+                    creationPassword = ""
+                    sources = []
+                    finish(.create, output)
+                case .extract(let parent, let paths):
+                    guard let archive else { return }
+                    let output = try await engine.extract(archive, to: parent, selection: paths, password: key, progress: update)
+                    archivePassword = key
+                    finish(.extract, output)
+                case .verify:
+                    guard let archive else { return }
+                    try await engine.verify(archive.url, password: key, progress: update)
+                    archivePassword = key
+                    finish(.verify, archive.url)
+                }
+            } catch is CancellationError {
+                return
+            } catch ArchiveError.needsPassword {
+                if case .compress = operation {
+                    errorMessage = "无法使用此密码创建压缩包，请检查密码和格式。"
+                } else {
+                    archivePassword = nil
+                    passwordRequest = .unlock(operation, failed: key != nil)
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func cancel() {
+        cancelling = true
+        task?.cancel()
+    }
+
+    func shouldQuit() -> NSApplication.TerminateReply {
+        guard busy else { return .terminateNow }
+        pendingQuit = true
+        cancel()
+        return .terminateLater
+    }
+
+    private func finish(_ kind: Record.Kind, _ url: URL) {
+        let record = Record(kind: kind, url: url)
+        if defaults.bool(forKey: Setting.history) {
+            history.insert(record, at: 0)
+            history = Array(history.prefix(30))
+            defaults.set(try? JSONEncoder().encode(history), forKey: Setting.records)
+        }
+        screen = .result(record)
+        if kind != .verify && defaults.bool(forKey: Setting.reveal) { reveal(url) }
+    }
+
+    func clearHistory() {
+        history = []
+        defaults.removeObject(forKey: Setting.records)
+    }
+
+    func reveal(_ url: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            errorMessage = "找不到「\(url.lastPathComponent)」，它可能已移动或删除。"
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+}
