@@ -62,10 +62,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         let legacy = board.propertyList(forType: .init("NSFilenamesPboardType")) as? [String] ?? []
         let urls = legacy.count > files.count ? legacy.map { URL(fileURLWithPath: $0) } : files
-        guard !urls.isEmpty else {
-            error.pointee = "请在访达中选择文件或文件夹。"
+        guard let action = userData.flatMap(FinderCommand.init(rawValue:)) else {
+            error.pointee = "无法识别所选服务。"
             return
         }
+        if let problem = performFinderCommand(action, urls: urls) { error.pointee = problem as NSString }
+    }
+
+    private func performFinderCommand(_ action: FinderCommand, urls: [URL]) -> String? {
+        guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return "请在访达中选择文件或文件夹。" }
         let model = Workspace.shared
         let window = NSApp.windows.first { $0.identifier?.rawValue == "main" } ?? NSApp.mainWindow
         window?.deminiaturize(nil)
@@ -73,41 +78,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         guard !model.busy, model.passwordRequest == nil, model.hashes == nil, model.editRequest == nil,
               window?.attachedSheet == nil else {
-            error.pointee = "请先完成或取消 SanZip 中的当前操作。"
-            return
+            return "请先完成或取消 SanZip 中的当前操作。"
         }
-        switch userData {
-        case "compose":
+        switch action {
+        case .compose:
             model.add(urls, appending: model.screen == .compose)
-        case "append":
+        case .append:
             model.chooseExistingArchive(for: urls)
-        case "zip":
+        case .zip:
             model.quickCompress(urls, as: .zip)
-        case "sevenZip":
+        case .sevenZip:
             model.quickCompress(urls, as: .sevenZip)
-        case "extract", "extractCurrent":
+        case .extract, .extractCurrent:
             model.home()
-            model.run(.extractHere(urls[...], layout: userData == "extractCurrent" ? .currentFolder : .namedFolder))
-        case "extractTo":
+            model.run(.extractHere(urls[...], layout: action == .extractCurrent ? .currentFolder : .namedFolder))
+        case .extractTo:
             model.chooseExtractionFolder(for: urls)
-        case "hash", "verify":
+        case .hash, .verify:
             guard urls.count == 1, !InputFile(urls[0]).isFolder else {
-                error.pointee = "请一次选择一个文件进行校验。"
-                return
+                return "请一次选择一个文件进行校验。"
             }
-            model.run(userData == "hash" ? .hash(urls[0]) : .inspect(urls[0], then: .verify))
-        case "preview":
-            guard urls.count == 1 else {
-                model.errorMessage = "请一次选择一个压缩包进行预览。"
-                return
-            }
+            model.run(action == .hash ? .hash(urls[0]) : .inspect(urls[0], then: .verify))
+        case .preview:
+            guard urls.count == 1 else { return "请一次选择一个压缩包进行预览。" }
             model.run(.inspect(urls[0]))
-        default:
-            error.pointee = "无法识别所选服务。"
         }
+        return nil
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        if urls.contains(where: { $0.scheme == FinderRequest.scheme }) {
+            guard urls.count == 1, let request = FinderRequest.consume(urls[0]) else { return }
+            // Allow SwiftUI to finish creating the main window on a cold launch.
+            DispatchQueue.main.async { [self] in
+                if let problem = performFinderCommand(request.command, urls: request.urls) {
+                    Workspace.shared.errorMessage = problem
+                }
+            }
+            return
+        }
         Workspace.shared.accept(urls, fromFinder: true)
         application.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
         application.activate(ignoringOtherApps: true)

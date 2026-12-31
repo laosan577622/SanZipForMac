@@ -15,9 +15,9 @@
     <key>CFBundleIconFile</key>
     <string>SanZip.icns</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.1</string>
+    <string>1.0.2</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleDevelopmentRegion</key>
@@ -34,6 +34,14 @@
     <string>NSApplication</string>
     <key>NSHumanReadableCopyright</key>
     <string>© 老三 · www.577622.xyz</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>xyz.577622.SanZip.FinderSync</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>CFBundleURLSchemes</key><array><string>sanzip-finder</string></array>
+        </dict>
+    </array>
     <key>NSServices</key>
     <array>
         <dict>

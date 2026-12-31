@@ -104,9 +104,6 @@ struct InputFile: Identifiable, Hashable {
 @MainActor @Observable
 final class Workspace {
     static let shared = Workspace()
-    private static let archiveTypes = ArchiveType.openExtensions.union([
-        "gzip", "bz", "bzip2", "zstd", "tzst", "iso", "ar", "jar", "apk", "deb", "rpm", "001"
-    ])
     private let engine = SevenZip()
     private let defaults = UserDefaults.standard
     private var task: Task<Void, Never>?
@@ -303,7 +300,7 @@ final class Workspace {
         let files = urls.filter(\.isFileURL)
         guard !files.isEmpty else { return }
         let areArchives = files.allSatisfy {
-            Self.archiveTypes.contains($0.pathExtension.lowercased()) && !InputFile($0).isFolder
+            ArchiveType.openExtensions.contains($0.pathExtension.lowercased()) && !InputFile($0).isFolder
         }
         if fromFinder, areArchives, defaults.bool(forKey: Setting.extractOnOpen) {
             home()

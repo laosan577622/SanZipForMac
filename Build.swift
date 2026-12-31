@@ -98,6 +98,47 @@ func prepareVersion(in contents: URL) throws -> String {
     return taggedVersion
 }
 
+func buildFinderExtension(in contents: URL, signing: [String]) throws {
+    let bundle = contents.appendingPathComponent("PlugIns/SanZipFinder.appex")
+    let folder = bundle.appendingPathComponent("Contents")
+    let executable = folder.appendingPathComponent("MacOS/SanZipFinder")
+    try fm.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+    // Keep the version, deployment target and identifier in sync with the
+    // actual app, including releases built with SANZIP_RELEASE_TAG.
+    let data = try Data(contentsOf: contents.appendingPathComponent("Info.plist"))
+    guard let app = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+          let identifier = app["CFBundleIdentifier"] as? String,
+          let minimum = app["LSMinimumSystemVersion"] as? String else {
+        throw BuildError("无法读取访达扩展的应用信息")
+    }
+    var info = app.filter { ["CFBundleShortVersionString", "CFBundleVersion", "CFBundleDevelopmentRegion",
+                             "CFBundleInfoDictionaryVersion", "LSMinimumSystemVersion", "NSHumanReadableCopyright"].contains($0.key) }
+    info["CFBundleIdentifier"] = identifier + ".FinderSync"
+    info["CFBundleDisplayName"] = "SanZip"
+    info["CFBundleName"] = "SanZip"
+    info["CFBundleExecutable"] = executable.lastPathComponent
+    info["CFBundlePackageType"] = "XPC!"
+    info["NSExtension"] = ["NSExtensionPointIdentifier": "com.apple.FinderSync",
+                           "NSExtensionPrincipalClass": "SanZipFinderSync"]
+    let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+    try plist.write(to: folder.appendingPathComponent("Info.plist"))
+
+    #if arch(arm64)
+    let arch = "arm64"
+    #else
+    let arch = "x86_64"
+    #endif
+    try run("swiftc", ["-parse-as-library", "-swift-version", "6", "-module-name", "SanZipFinder",
+                       "-target", "\(arch)-apple-macosx\(minimum)", "-application-extension",
+                       "-Xlinker", "-e", "-Xlinker", "_NSExtensionMain",
+                       configuration == "release" ? "-O" : "-Onone",
+                       "Sources/SanZipFinder/FinderSync.swift", "Sources/SanZip/FinderRequest.swift",
+                       "Sources/SanZip/ArchiveType.swift", "Sources/SanZipCore/ArchiveNames.swift",
+                       "-o", executable.path])
+    try run("codesign", signing + ["--entitlements", "Resources/FinderSync.entitlements", bundle.path])
+}
+
 func bundle() throws {
     let args = ["build", "-c", configuration]
     try run("swift", args + ["--product", "SanZip"])
@@ -122,6 +163,7 @@ func bundle() throws {
     }
     let version = try prepareVersion(in: contents)
     let signing = ["--force", "--sign", "-", "--timestamp=none"]
+    try buildFinderExtension(in: contents, signing: signing)
     try run("codesign", signing + [contents.appendingPathComponent("Helpers/7zz").path])
     try run("codesign", signing + [app.path])
     try run("codesign", ["--verify", "--deep", "--strict", app.path])

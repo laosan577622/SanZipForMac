@@ -1,0 +1,100 @@
+import AppKit
+import FinderSync
+
+@objc(SanZipFinderSync)
+final class SanZipFinderSync: FIFinderSync {
+    override init() {
+        super.init()
+        let workspace = NSWorkspace.shared
+        for event in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification,
+                      NSWorkspace.didRenameVolumeNotification] {
+            workspace.notificationCenter.addObserver(self, selector: #selector(updateVolumes),
+                                                     name: event, object: nil)
+        }
+        updateVolumes()
+    }
+
+    @objc private func updateVolumes() {
+        // Supply contextual menus on the startup disk and mounted volumes.
+        // No directory enumeration, badge requests or filesystem observers.
+        let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil,
+                                                            options: [.skipHiddenVolumes]) ?? []
+        FIFinderSyncController.default().directoryURLs = Set(volumes + [URL(fileURLWithPath: "/", isDirectory: true)])
+    }
+
+    override func menu(for menuKind: FIMenuKind) -> NSMenu? {
+        guard menuKind == .contextualMenuForItems,
+              let urls = FIFinderSyncController.default().selectedItemURLs() else { return nil }
+        if Thread.isMainThread {
+            // Finder's SDK callback is nonisolated. NSMenu stays on the main
+            // thread throughout this synchronous call and is not Sendable.
+            nonisolated(unsafe) var menu: NSMenu?
+            MainActor.assumeIsolated { menu = Self.makeMenu(for: urls) }
+            return menu
+        }
+        return DispatchQueue.main.sync { Self.makeMenu(for: urls) }
+    }
+
+    @MainActor static func makeMenu(for urls: [URL]) -> NSMenu? {
+        guard let first = urls.first, urls.allSatisfy(\.isFileURL) else { return nil }
+        let root = NSMenu()
+        let item = root.addItem(withTitle: "SanZip", action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: "SanZip")
+        item.submenu = menu
+
+        func add(_ title: String, _ selector: Selector) {
+            menu.addItem(withTitle: title, action: selector, keyEquivalent: "")
+        }
+
+        let singleFile = urls.count == 1 && !first.hasDirectoryPath
+        let archives = urls.allSatisfy {
+            !$0.hasDirectoryPath && ArchiveType.openExtensions.contains($0.pathExtension.lowercased())
+        }
+        if archives {
+            if singleFile { add("查看压缩包", #selector(preview(_:))) }
+            add("解压到当前文件夹", #selector(extractCurrent(_:)))
+            let title = singleFile ? "解压到「\(ArchiveNames.extractionFolder(for: first))」文件夹" : "分别解压到同名文件夹"
+            add(title, #selector(extract(_:)))
+            add("解压到…", #selector(extractTo(_:)))
+            if singleFile { add("校验压缩包", #selector(verify(_:))) }
+            menu.addItem(.separator())
+        }
+        add("添加到压缩包…", #selector(compose(_:)))
+        add("添加到已有压缩包…", #selector(append(_:)))
+        add("快速压缩为 ZIP", #selector(zip(_:)))
+        add("快速压缩为 7z", #selector(sevenZip(_:)))
+        if singleFile {
+            menu.addItem(.separator())
+            add("校验文件哈希", #selector(hashFile(_:)))
+        }
+        return root
+    }
+
+    // Finder recreates the menu across XPC. Give each operation its own selector
+    // instead of relying on representedObject or the extension's last selection.
+    @objc @MainActor func compose(_ sender: Any?) { send(.compose) }
+    @objc @MainActor func append(_ sender: Any?) { send(.append) }
+    @objc @MainActor func zip(_ sender: Any?) { send(.zip) }
+    @objc @MainActor func sevenZip(_ sender: Any?) { send(.sevenZip) }
+    @objc @MainActor func extractCurrent(_ sender: Any?) { send(.extractCurrent) }
+    @objc @MainActor func extract(_ sender: Any?) { send(.extract) }
+    @objc @MainActor func extractTo(_ sender: Any?) { send(.extractTo) }
+    @objc @MainActor func preview(_ sender: Any?) { send(.preview) }
+    @objc @MainActor func verify(_ sender: Any?) { send(.verify) }
+    @objc @MainActor func hashFile(_ sender: Any?) { send(.hash) }
+
+    @MainActor private func send(_ command: FinderCommand) {
+        guard let urls = FIFinderSyncController.default().selectedItemURLs(),
+              let requestURL = FinderRequest(command, urls: urls).prepare() else { return }
+        // Select the containing app explicitly, even if multiple copies exist.
+        let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let options = NSWorkspace.OpenConfiguration()
+        options.addsToRecentItems = false
+        options.allowsRunningApplicationSubstitution = false
+        NSWorkspace.shared.open([requestURL], withApplicationAt: app, configuration: options) { _, error in
+            if error != nil {
+                Task { @MainActor in _ = FinderRequest.consume(requestURL) }
+            }
+        }
+    }
+}
