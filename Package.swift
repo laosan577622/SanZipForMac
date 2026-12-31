@@ -7,7 +7,8 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [.executable(name: "SanZip", targets: ["SanZip"])],
     targets: [
-        .target(name: "SanZipCore"),
+        .systemLibrary(name: "SystemArchive"),
+        .target(name: "SanZipCore", dependencies: ["SystemArchive"]),
         .executableTarget(name: "SanZip", dependencies: ["SanZipCore"])
     ]
 )

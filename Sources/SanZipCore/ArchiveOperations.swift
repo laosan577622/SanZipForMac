@@ -74,6 +74,10 @@ private struct StagingArea {
 
 extension SevenZip {
     public func inspect(_ archive: URL, password: String? = nil) async throws -> ArchiveIndex {
+        if archive.pathExtension.lowercased() == "lz" {
+            try LzipStream.read(archive, headerOnly: true)
+            return try ArchiveIndex(url: archive, listing: "Size = \n")
+        }
         let text = try await invoke("l", ["--", archive.path], in: archive.deletingLastPathComponent(),
                                     password: password, progress: { _ in })
         try Task.checkCancellation()
@@ -81,6 +85,9 @@ extension SevenZip {
     }
 
     public func verify(_ archive: URL, password: String? = nil, progress: @escaping ProgressHandler = { _ in }) async throws {
+        if archive.pathExtension.lowercased() == "lz" {
+            return try LzipStream.read(archive, progress: progress)
+        }
         try await invoke("t", ["--", archive.path], in: archive.deletingLastPathComponent(),
                          password: password, progress: progress)
     }
@@ -123,9 +130,22 @@ extension SevenZip {
         let stage = try StagingArea(at: parent)
         defer { stage.dispose() }
         try FileManager.default.createDirectory(at: stage.folder, withIntermediateDirectories: false)
-        let filter = try stage.filter(archive.filterPaths(selection))
-        let args = ["-o" + stage.folder.path, "-aou", "-ssc"] + filter + ["--", archive.url.path]
-        try await invoke("x", args, in: stage.root, writable: stage.folder, password: password, progress: progress)
+        let names = try archive.filterPaths(selection)
+        if archive.url.pathExtension.lowercased() == "lz" {
+            guard let name = archive.items.first?.name, !["", ".", ".."].contains(name) else {
+                throw ArchiveError.message("LZIP 输出文件名无效。")
+            }
+            let target = stage.folder.appendingPathComponent(name)
+            try Data().write(to: target, options: .withoutOverwriting)
+            let output = try FileHandle(forWritingTo: target)
+            defer { try? output.close() }
+            try LzipStream.read(archive.url, output: output, progress: progress)
+            try output.synchronize()
+        } else {
+            let filter = try stage.filter(names)
+            let args = ["-o" + stage.folder.path, "-aou", "-ssc"] + filter + ["--", archive.url.path]
+            try await invoke("x", args, in: stage.root, writable: stage.folder, password: password, progress: progress)
+        }
         try Task.checkCancellation()
         let itemCount = try validateExtractedFiles(in: stage.folder, archive: archive.url)
         if itemCount == 0 && !archive.items.isEmpty {

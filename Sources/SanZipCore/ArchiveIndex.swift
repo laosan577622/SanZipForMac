@@ -19,11 +19,13 @@ public struct ArchiveIndex: Sendable {
     public let encrypted: Bool
     private let children: [String: [ArchiveItem]]
     private let sourcePaths: [String: String]
+    private let singleStream: Bool
 
     public func contents(in folder: String) -> [ArchiveItem] { children[folder] ?? [] }
 
     func filterPaths(_ selection: Set<String>) throws -> [String] {
-        try selection.sorted().compactMap { path in
+        if singleStream, selection == Set(sourcePaths.keys) { return [] }
+        return try selection.sorted().compactMap { path in
             guard let original = sourcePaths[path] else { throw ArchiveError.message("所选项目已不存在，请重新打开压缩包。") }
             var prefix = path[...]
             while let slash = prefix.lastIndex(of: "/") {
@@ -42,6 +44,9 @@ public struct ArchiveIndex: Sendable {
         var count = 0
         var total: Int64 = 0
         var locked = false
+        var unnamedStream = false
+        let tarStream = ["tgz", "tbz", "tbz2", "txz"].contains(url.pathExtension.lowercased())
+        let streamName = url.deletingPathExtension().lastPathComponent + (tarStream ? ".tar" : "")
         var fields = [String: String]()
 
         func finishItem() throws {
@@ -49,7 +54,8 @@ public struct ArchiveIndex: Sendable {
             guard fields["Path"] != nil || fields["Size"] != nil else { return }
             try Task.checkCancellation()
             // Raw compression streams (notably .xz) have no path field.
-            let original = fields["Path"] ?? url.deletingPathExtension().lastPathComponent
+            if fields["Path"] == nil { unnamedStream = true }
+            let original = fields["Path"] ?? streamName
             let parts = original.split(separator: "/").filter { $0 != "." }
             guard !original.hasPrefix("/"), !parts.contains(".."), !original.contains("\0"),
                   !original.contains(where: \.isNewline), parts.count <= 512 else {
@@ -107,6 +113,7 @@ public struct ArchiveIndex: Sendable {
         items = all
         children = Dictionary(grouping: all, by: \.parent)
         sourcePaths = paths
+        singleStream = unnamedStream && count == 1 && all.count == 1
         fileCount = count
         totalBytes = unknownSizes.isEmpty ? total : nil
         self.encrypted = locked
