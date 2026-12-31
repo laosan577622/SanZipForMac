@@ -112,7 +112,7 @@ extension SevenZip {
         return try await operation(ArchiveReader(source: url, tar: tar))
     }
 
-    private func unwrap(_ source: URL, codec: String, to tar: URL) async throws {
+    func unwrap(_ source: URL, codec: String, to tar: URL) async throws {
         try Task.checkCancellation()
         try Data().write(to: tar, options: .withoutOverwriting)
         let file = try FileHandle(forWritingTo: tar)
@@ -265,14 +265,8 @@ extension SevenZip {
     func validateExtractedFiles(in folder: URL, archive: URL) throws -> Int {
         let base = folder.resolvingSymlinksInPath().path + "/"
         let fm = FileManager.default
-        let quarantine = "com.apple.quarantine"
-        let length = getxattr(archive.path, quarantine, nil, 0, 0, XATTR_NOFOLLOW)
-        var mark = [UInt8](repeating: 0, count: max(0, length))
-        if length > 0 {
-            guard getxattr(archive.path, quarantine, &mark, length, 0, XATTR_NOFOLLOW) == length else {
-                throw ArchiveError.message("无法读取下载文件的隔离信息。")
-            }
-        }
+        let quarantine = try DownloadQuarantine(of: archive)
+        try quarantine.apply(to: folder)
         var count = 0
         var failure: Error?
         let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .linkCountKey]
@@ -293,11 +287,7 @@ extension SevenZip {
             } else if info.isDirectory != true && (info.isRegularFile != true || (info.linkCount ?? 1) > 1) {
                 throw ArchiveError.message("已停止解压，压缩包中包含不支持的特殊文件或硬链接。")
             }
-            if length > 0 && info.isSymbolicLink != true {
-                guard setxattr(url.path, quarantine, mark, length, 0, XATTR_NOFOLLOW) == 0 else {
-                    throw ArchiveError.message("无法保留文件的下载隔离信息，请更换解压位置。")
-                }
-            }
+            if info.isSymbolicLink != true { try quarantine.apply(to: url) }
         }
         if let failure { throw failure }
         return count

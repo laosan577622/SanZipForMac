@@ -49,9 +49,15 @@ final class ArchivePromise: NSObject, NSFilePromiseProviderDelegate, Sendable {
 
 private final class Listing: NSTableView {
     var preview: (() -> Void)?
+    var removeSelection: (() -> Void)?
+    var rename: (() -> Void)?
     var buildMenu: (() -> NSMenu?)?
 
     override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            if event.keyCode == 51 || event.keyCode == 117 { removeSelection?(); return }
+            if event.keyCode == 36 { rename?(); return }
+        }
         if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
             if !event.isARepeat { preview?() }
             return
@@ -98,6 +104,8 @@ struct ArchiveTable: NSViewRepresentable {
         table.target = coordinator
         table.doubleAction = #selector(Coordinator.openSelection)
         table.preview = { [weak model] in model?.togglePreview() }
+        table.removeSelection = { [weak model] in model?.requestRemoval() }
+        table.rename = { [weak model] in model?.requestRename() }
         table.buildMenu = { [weak coordinator] in coordinator?.menu() }
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
         table.setDraggingSourceOperationMask([], forLocal: true)
@@ -199,6 +207,9 @@ struct ArchiveTable: NSViewRepresentable {
         @objc private func preview() { model.togglePreview() }
         @objc private func hashFile() { if let single { model.run(.hashMember(single)) } }
         @objc private func extractSelection() { model.chooseDestination(for: model.selection) }
+        @objc private func rename() { model.requestRename() }
+        @objc private func removeSelection() { model.requestRemoval() }
+        @objc private func addFiles() { model.chooseAddition() }
 
         func menu() -> NSMenu {
             let menu = NSMenu()
@@ -214,6 +225,12 @@ struct ArchiveTable: NSViewRepresentable {
                 }
             }
             add("解压所选…", #selector(extractSelection))
+            if parent.archive.editRestriction == nil {
+                menu.addItem(.separator())
+                add("添加到当前目录…", #selector(addFiles))
+                if single != nil { add("重命名…", #selector(rename)) }
+                add("从压缩包删除…", #selector(removeSelection))
+            }
             return menu
         }
     }

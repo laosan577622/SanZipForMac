@@ -68,7 +68,8 @@ public struct ArchiveItem: Sendable, Identifiable, Hashable {
 }
 
 public struct ArchiveIndex: Sendable {
-    public let url: URL
+    public private(set) var url: URL
+    private(set) var revision: ArchiveRevision?
     public let items: [ArchiveItem]
     public let fileCount: Int
     public let totalBytes: Int64?
@@ -92,6 +93,11 @@ public struct ArchiveIndex: Sendable {
     }
 
     public func contents(in folder: String) -> [ArchiveItem] { children[folder] ?? [] }
+
+    mutating func relocate(to source: URL) {
+        url = source
+        revision = try? ArchiveRevision(source)
+    }
 
     func filterPaths(_ selection: Set<String>) throws -> [String] {
         if singleStream, selection == Set(sourcePaths.keys) { return [] }
@@ -191,6 +197,7 @@ public struct ArchiveIndex: Sendable {
             return $0.path.localizedStandardCompare($1.path) == .orderedAscending
         }
         self.url = url
+        revision = try? ArchiveRevision(url)
         items = all
         children = Dictionary(grouping: all, by: \.parent)
         sourcePaths = paths

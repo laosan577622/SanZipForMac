@@ -168,7 +168,7 @@ struct WorkingFolder: View {
                     if moving {
                         Canvas { context, size in
                             switch operation {
-                            case .compress, .extract, .extractHere:
+                            case .compress, .extract, .extractHere, .edit:
                                 let packing = if case .compress = operation { true } else { false }
                                 for i in 0..<4 {
                                     let phase = (time * 0.84 + Double(i) / 4).truncatingRemainder(dividingBy: 1)

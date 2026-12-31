@@ -1,6 +1,30 @@
 import Foundation
 import Darwin
 
+struct DownloadQuarantine {
+    private let name = "com.apple.quarantine"
+    private let value: [UInt8]
+
+    init(of url: URL) throws {
+        let count = getxattr(url.path, name, nil, 0, 0, XATTR_NOFOLLOW)
+        if count < 0 && errno != ENOATTR && errno != ENOTSUP {
+            throw ArchiveError.message("无法读取下载文件的隔离信息。")
+        }
+        var bytes = [UInt8](repeating: 0, count: max(0, count))
+        if count > 0 && getxattr(url.path, name, &bytes, count, 0, XATTR_NOFOLLOW) != count {
+            throw ArchiveError.message("无法读取下载文件的隔离信息。")
+        }
+        value = bytes
+    }
+
+    func apply(to url: URL) throws {
+        guard !value.isEmpty else { return }
+        guard setxattr(url.path, name, value, value.count, 0, XATTR_NOFOLLOW) == 0 else {
+            throw ArchiveError.message("无法保留文件的下载隔离信息，请更换保存位置。")
+        }
+    }
+}
+
 extension StagingArea {
     // Wildcards are safe only when every source path is literal. For unusual
     // source names, keep -spd and pass explicit AppleDouble names instead.

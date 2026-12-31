@@ -172,6 +172,19 @@ struct MainWindow: View {
                         Button("添加文件", systemImage: "plus") { model.chooseSources(appending: true) }
                             .labelStyle(.titleAndIcon).help("添加文件或文件夹")
                     } else if model.screen == .preview {
+                        if let archive = model.archive {
+                            Menu {
+                                Button("添加文件或文件夹…", systemImage: "plus") { model.chooseAddition() }
+                                Button("重命名…", systemImage: "pencil") { model.requestRename() }
+                                    .disabled(model.selectedItem == nil)
+                                Divider()
+                                Button("删除所选…", systemImage: "trash", role: .destructive) { model.requestRemoval() }
+                                    .disabled(model.selection.isEmpty)
+                            } label: {
+                                Label("编辑", systemImage: "square.and.pencil")
+                            }.disabled(archive.editRestriction != nil)
+                                .help(archive.editRestriction ?? "编辑压缩包")
+                        }
                         Button("文件哈希", systemImage: "number") {
                             if let archive = model.archive { model.run(.hash(archive.url)) }
                         }.labelStyle(.iconOnly).help("计算压缩包文件的哈希")
@@ -202,6 +215,7 @@ struct MainWindow: View {
             PasswordSheet(model: model, request: request)
         }
         .sheet(item: $model.hashes) { HashSheet(hashes: $0) }
+        .sheet(item: $model.editRequest) { ArchiveEditSheet(model: model, request: $0) }
         .quickLookPreview(Binding(get: { model.previewFile?.url }, set: { if $0 == nil { model.previewFile = nil } }))
         .environment(\.playful, animations && !reduceMotion)
         .alert("无法完成操作", isPresented: Binding(get: { model.errorMessage != nil },

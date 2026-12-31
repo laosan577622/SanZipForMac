@@ -36,6 +36,7 @@ enum Operation {
     case quickLook(ArchiveItem)
     case hash(URL)
     case hashMember(ArchiveItem)
+    case edit(ArchiveEdit)
     case unlockDrag
     case verify
 
@@ -43,6 +44,7 @@ enum Operation {
         switch self {
         case .inspect: "正在读取目录"
         case .quickLook: "正在准备预览"
+        case .edit: "正在更新压缩包"
         case .hash, .hashMember: "正在计算文件哈希"
         case .unlockDrag: "正在解锁压缩包"
         case .compress: "正在压缩"
@@ -57,6 +59,12 @@ enum PasswordRequest: Identifiable {
     case set
     case unlock(Operation, failed: Bool)
     var id: Int { switch self { case .set: 0; case .unlock: 1 } }
+}
+
+enum EditRequest: Identifiable {
+    case rename(ArchiveItem)
+    case remove(Set<String>)
+    var id: Int { switch self { case .rename: 0; case .remove: 1 } }
 }
 
 enum Setting {
@@ -114,6 +122,7 @@ final class Workspace {
     var selection = Set<String>()
     var history = [Record]()
     var passwordRequest: PasswordRequest?
+    var editRequest: EditRequest?
     var previewFile: PreviewFile?
     var hashes: FileHashes?
     var errorMessage: String?
@@ -198,6 +207,34 @@ final class Workspace {
         present(panel) { [self] in
             if let url = panel.url { run(.hash(url)) }
         }
+    }
+
+    func chooseAddition() {
+        guard !busy, let archive, archive.editRestriction == nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "添加到压缩包"
+        panel.prompt = "添加"
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.resolvesAliases = false
+        let location = folder.isEmpty ? archive.url.lastPathComponent : archive.url.lastPathComponent + "/" + folder
+        panel.message = "添加到「\(location)」并更新原压缩包。同名项目不会被覆盖。"
+        present(panel) { [self] in run(.edit(.add(panel.urls, folder: folder))) }
+    }
+
+    var selectedItem: ArchiveItem? {
+        guard selection.count == 1, let path = selection.first else { return nil }
+        return archive?.items.first { $0.path == path }
+    }
+
+    func requestRename() {
+        guard !busy, archive?.editRestriction == nil, let selectedItem else { return }
+        editRequest = .rename(selectedItem)
+    }
+
+    func requestRemoval() {
+        guard !busy, archive?.editRestriction == nil, !selection.isEmpty else { return }
+        editRequest = .remove(selection)
     }
 
     func togglePreview() {
@@ -315,7 +352,7 @@ final class Workspace {
         switch operation {
         case .inspect, .extractHere, .hash: key = password
         case .compress: key = creationPassword.isEmpty || !format.supportsPassword ? nil : creationPassword
-        case .extract, .verify, .quickLook, .hashMember, .unlockDrag:
+        case .extract, .verify, .quickLook, .hashMember, .unlockDrag, .edit:
             guard let archive else { return }
             key = password ?? archivePassword
             if archive.encrypted && key == nil {
@@ -405,6 +442,26 @@ final class Workspace {
                     guard let archive else { return }
                     try await engine.verify(archive.url, password: key, progress: update)
                     archivePassword = key
+                case .edit(let edit):
+                    guard let current = archive else { return }
+                    let updated = try await engine.edit(edit, in: current, password: key,
+                                                        windowsCompatible: windowsCompatible, progress: update)
+                    archive = updated
+                    archivePassword = key
+                    let previous = folder
+                    switch edit {
+                    case .rename(let path, let name):
+                        let parent = current.items.first { $0.path == path }?.parent ?? ""
+                        navigate(to: parent)
+                        selection = [parent.isEmpty ? name : parent + "/" + name]
+                    case .add(let files, let target):
+                        navigate(to: target)
+                        let added = Set(files.map(\.lastPathComponent))
+                        selection = Set(updated.contents(in: target).filter { added.contains($0.name) }.map(\.path))
+                    case .remove:
+                        navigate(to: updated.items.contains { $0.path == previous && $0.isFolder } ? previous : "")
+                    }
+                    screen = .preview
                 }
             } catch is CancellationError {
                 return
