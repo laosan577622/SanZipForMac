@@ -94,14 +94,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.run(.extractHere(urls[...], layout: action == .extractCurrent ? .currentFolder : .namedFolder))
         case .extractTo:
             model.chooseExtractionFolder(for: urls)
-        case .hash, .verify:
+        case .hash:
             guard urls.count == 1, !InputFile(urls[0]).isFolder else {
                 return "请一次选择一个文件进行校验。"
             }
-            model.run(action == .hash ? .hash(urls[0]) : .inspect(urls[0], then: .verify))
-        case .preview:
-            guard urls.count == 1 else { return "请一次选择一个压缩包进行预览。" }
-            model.run(.inspect(urls[0]))
+            model.run(.hash(urls[0]))
+        case .preview, .verify:
+            guard ArchiveNames.grouped(urls).count == 1, !InputFile(urls[0]).isFolder else {
+                return "请一次选择一个压缩包。"
+            }
+            model.run(.inspect(urls[0], then: action == .verify ? .verify : .browse))
         }
         return nil
     }

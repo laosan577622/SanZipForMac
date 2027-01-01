@@ -29,7 +29,7 @@ struct ArchiveRevision: Equatable, Sendable {
 
 extension ArchiveIndex {
     public var editRestriction: String? {
-        if url.pathExtension == "001" { return "分卷压缩包只支持读取。" }
+        if volumeCount != nil { return "分卷压缩包只支持读取。" }
         if !["zip", "7z", "tar"].contains(url.pathExtension.lowercased()),
            !["gzip", "xz", "bzip2"].contains(CompressedTar(url)?.codec ?? "") {
             return "此格式只支持读取。"

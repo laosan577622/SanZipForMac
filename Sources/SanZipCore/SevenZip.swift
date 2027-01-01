@@ -36,7 +36,8 @@ private final class Child: @unchecked Sendable {
     }
 
     func execute(binary: URL, arguments: [String], directory: URL, writable: URL?,
-                 input: Data, listing: Bool, stream: StreamWriter?, progress: ProgressHandler) throws -> String {
+                 input: Data, listing: Bool, stream: StreamWriter?, volumes: ArchiveVolumes?,
+                 progress: ProgressHandler) throws -> String {
         let output = Pipe()
         let stdin = Pipe()
         // The bounded input fits in an empty kernel pipe. It never appears in argv.
@@ -127,6 +128,16 @@ private final class Child: @unchecked Sendable {
             if lower.contains("dangerous link path") {
                 throw ArchiveError.message("已停止解压，压缩包中包含不安全的链接。")
             }
+            if let line = result.split(separator: "\n").first(where: {
+                $0.hasPrefix("ERROR = Missing volume : ") || $0.hasPrefix("Missing volume : ")
+            }), let separator = line.range(of: "Missing volume : ") {
+                let missing = String(line[separator.upperBound...]) as NSString
+                throw ArchiveVolumes.missing(missing.lastPathComponent)
+            }
+            if let volumes, volumes.numbered, lower.contains("unexpected end") {
+                let next = volumes.first.filename(volumes.files.count + 1)
+                throw ArchiveError.message("分卷压缩包不完整，请检查是否缺少「\(next)」或已有分卷下载不完整。")
+            }
             if listing && arguments.contains("-ttar") {
                 throw ArchiveError.message("无法读取内层 TAR 目录，请检查文件是否完整、格式是否正确。")
             }
@@ -136,11 +147,15 @@ private final class Child: @unchecked Sendable {
             if lower.contains("crc failed") || lower.contains("data error") || lower.contains("unexpected end") {
                 throw ArchiveError.message("校验失败，压缩包可能已损坏或下载不完整。")
             }
+            if listing && (!arguments.contains("-ba") || result.hasPrefix("Path = ")) {
+                throw ArchiveError.message("无法完整读取压缩包，请检查是否缺少分卷或文件已损坏。")
+            }
             let detail = result.components(separatedBy: .newlines)
                 .filter { !$0.isEmpty && !$0.hasPrefix("7-Zip") && !$0.contains("Threads:") }
                 .suffix(4).joined(separator: "\n").suffix(480)
             throw ArchiveError.message("7-Zip 未能完成操作（代码 \(process.terminationStatus)）。\n\(detail)")
         }
+        if listing && !arguments.contains("-ba") { return try ArchiveVolumes.listing(result, matching: volumes) }
         return result
     }
 }
@@ -159,6 +174,7 @@ public struct SevenZip: Sendable {
     @discardableResult
     func invoke(_ command: String, _ arguments: [String], in directory: URL,
                 writable: URL? = nil, password: String?, stream: StreamWriter? = nil,
+                volumes: ArchiveVolumes? = nil,
                 progress: @escaping ProgressHandler) async throws -> String {
         guard FileManager.default.isExecutableFile(atPath: binary.path) else {
             throw ArchiveError.message("找不到 7-Zip 引擎，请重新构建或安装 SanZip。")
@@ -169,7 +185,12 @@ public struct SevenZip: Sendable {
         if stream != nil {
             flags += ["-so", "-bso0", "-bse2", "-bsp0"]
         } else {
-            flags += ["-bse1"] + (listing ? ["-slt", "-ba", "-bd"] : ["-bsp1", "-bb0"])
+            flags += ["-bse1"] + (listing ? ["-slt", "-bd"] : ["-bsp1", "-bb0"])
+            // A lone .zip or .rar can still report a missing .z01 or .r00.
+            if listing, volumes == nil, let archive = arguments.last,
+               !["zip", "rar"].contains((archive as NSString).pathExtension.lowercased()) {
+                flags.append("-ba")
+            }
         }
         var input = Data()
         if let password, !password.isEmpty {
@@ -190,7 +211,7 @@ public struct SevenZip: Sendable {
                     continuation.resume(with: Result {
                         try child.execute(binary: binary, arguments: args, directory: directory,
                                           writable: writable, input: passwordInput, listing: listing,
-                                          stream: stream, progress: progress)
+                                          stream: stream, volumes: volumes, progress: progress)
                     })
                 }
             }

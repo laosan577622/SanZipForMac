@@ -41,6 +41,7 @@ public struct ArchiveIndex: Sendable {
     private(set) var revision: ArchiveRevision?
     public let items: [ArchiveItem]
     public let fileCount: Int
+    public let volumeCount: Int?
     public let totalBytes: Int64?
     public let encrypted: Bool
     private let children: [String: [ArchiveItem]]
@@ -81,9 +82,11 @@ public struct ArchiveIndex: Sendable {
         }
     }
 
-    init(url: URL, listing: String, windowsCompatible: Bool = true) throws {
+    init(url: URL, listing: String, windowsCompatible: Bool = true, volumeCount: Int? = nil) throws {
         self.windowsCompatible = windowsCompatible
-        let decode = windowsCompatible && (url.pathExtension.lowercased() == "zip" || url.lastPathComponent.lowercased().hasSuffix(".zip.001"))
+        self.volumeCount = volumeCount
+        let logical = ArchiveNames.logicalURL(for: url)
+        let decode = windowsCompatible && logical.pathExtension.lowercased() == "zip"
         var renames = [String: String]()
         var byPath = [String: ArchiveItem]()
         var paths = [String: String]()
@@ -93,7 +96,7 @@ public struct ArchiveIndex: Sendable {
         var total: Int64 = 0
         var locked = false
         var unnamedStream = false
-        let streamName = url.deletingPathExtension().lastPathComponent
+        let streamName = logical.deletingPathExtension().lastPathComponent
         var fields = [String: String]()
 
         func finishItem() throws {

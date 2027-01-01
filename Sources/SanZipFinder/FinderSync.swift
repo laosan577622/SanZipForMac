@@ -48,15 +48,17 @@ final class SanZipFinderSync: FIFinderSync {
 
         let singleFile = urls.count == 1 && !first.hasDirectoryPath
         let archives = urls.allSatisfy {
-            !$0.hasDirectoryPath && ArchiveType.openExtensions.contains($0.pathExtension.lowercased())
+            !$0.hasDirectoryPath && (ArchiveType.openExtensions.contains($0.pathExtension.lowercased()) ||
+                                     ArchiveNames.isVolume($0))
         }
         if archives {
-            if singleFile { add("查看压缩包", #selector(preview(_:))) }
+            let singleArchive = ArchiveNames.grouped(urls).count == 1
+            if singleArchive { add("查看压缩包", #selector(preview(_:))) }
             add("解压到当前文件夹", #selector(extractCurrent(_:)))
-            let title = singleFile ? "解压到「\(ArchiveNames.extractionFolder(for: first))」文件夹" : "分别解压到同名文件夹"
+            let title = singleArchive ? "解压到「\(ArchiveNames.extractionFolder(for: first))」文件夹" : "分别解压到同名文件夹"
             add(title, #selector(extract(_:)))
             add("解压到…", #selector(extractTo(_:)))
-            if singleFile { add("校验压缩包", #selector(verify(_:))) }
+            if singleArchive { add("校验压缩包", #selector(verify(_:))) }
             menu.addItem(.separator())
         }
         add("添加到压缩包…", #selector(compose(_:)))

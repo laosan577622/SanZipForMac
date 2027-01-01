@@ -5,6 +5,19 @@ struct DownloadQuarantine {
     private let name = "com.apple.quarantine"
     private let value: [UInt8]
 
+    // Opening an unmarked part must not discard another part's quarantine.
+    init(sources: [URL]) throws {
+        for url in sources {
+            try Task.checkCancellation()
+            let marker = try Self(of: url)
+            if !marker.value.isEmpty {
+                value = marker.value
+                return
+            }
+        }
+        value = []
+    }
+
     init(of url: URL) throws {
         let count = getxattr(url.path, name, nil, 0, 0, XATTR_NOFOLLOW)
         if count < 0 && errno != ENOATTR && errno != ENOTSUP {

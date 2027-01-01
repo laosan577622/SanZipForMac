@@ -48,7 +48,7 @@ struct VolumeSheet: View {
             if value == nil {
                 Text("请输入有效的每卷大小，最小为 1 KiB。").foregroundStyle(.red)
             } else if preset != 0 {
-                Text("解压时请将所有分卷放在一起，打开 .001 文件。").foregroundStyle(.secondary)
+                Text("将所有分卷放在同一文件夹，打开任意一卷即可解压。").foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()

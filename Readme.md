@@ -8,7 +8,7 @@
 
 使用 SwiftUI 与 Liquid Glass 构建，内置 7-Zip 引擎，无需安装其他依赖。
 
-![版本](https://img.shields.io/badge/版本-1.0.1-1798FF) ![平台](https://img.shields.io/badge/macOS-26%2B-0665EC?logo=apple&logoColor=white) ![Swift](https://img.shields.io/badge/Swift-6.2%2B-F05138?logo=swift&logoColor=white) ![架构](https://img.shields.io/badge/架构-arm64%20%7C%20x86__64-41BADF) ![引擎](https://img.shields.io/badge/7--Zip-26.07-1762AD) [![许可证](https://img.shields.io/badge/许可证-GPL--3.0-2EA44F)](LICENSE)
+![版本](https://img.shields.io/badge/版本-1.0.3-1798FF) ![平台](https://img.shields.io/badge/macOS-26%2B-0665EC?logo=apple&logoColor=white) ![Swift](https://img.shields.io/badge/Swift-6.2%2B-F05138?logo=swift&logoColor=white) ![架构](https://img.shields.io/badge/架构-arm64%20%7C%20x86__64-41BADF) ![引擎](https://img.shields.io/badge/7--Zip-26.07-1762AD) [![许可证](https://img.shields.io/badge/许可证-GPL--3.0-2EA44F)](LICENSE)
 
 [功能特性](#功能特性) · [安装](#安装) · [使用指南](#使用指南) · [安全设计](#安全设计) · [从源码构建](#从源码构建) · [常见问题](#常见问题) · [参与贡献](#参与贡献)
 
@@ -33,6 +33,7 @@ SanZip 可以创建 7z、ZIP、TAR、TAR.GZ、TAR.BZ2 和 TAR.XZ，也可以浏�
 - **AES-256 加密**：支持 7z 与 ZIP 加密，7z 可同时隐藏文件名并使用中文密码。
 - **完整性校验**：检查压缩包是否损坏，也可计算文件哈希并比对预期值。
 - **访达集成**：启用访达扩展后，右键第一层就能展开 SanZip。另有系统服务和按格式设置的默认打开方式。
+- 选择任意一卷即可**分卷解压**，也可先浏览或校验整组。一次选中多卷时，同组只处理一次。
 - **批量解压**：在访达中多选压缩包，依次解压到各自的同名文件夹。
 - **重名保护**：创建和解压时重名自动编号，取消或失败时清理临时输出。
 - **原生体验**：适配深色模式、键盘操作和系统“减少动态效果”设置。首页的拉链文件夹里还藏着六种小动画。
@@ -57,7 +58,7 @@ SanZip 可以创建 7z、ZIP、TAR、TAR.GZ、TAR.BZ2 和 TAR.XZ，也可以浏�
 | TGZ、TBZ、TBZ2、TXZ、TZST | — | 自动展开外层 | 不适用 |
 | CAB、CPIO、XAR、WIM | — | 支持 | 不适用 |
 
-ISO、JAR、APK、DEB、RPM 及 `.001` 分卷等文件也可以尝试打开，实际支持情况取决于 7-Zip 引擎。
+ISO、JAR、APK、DEB、RPM 等文件也可以尝试打开，实际支持情况取决于 7-Zip 引擎。
 
 创建 7z 和 ZIP 时，可选择仅存储、快速、标准、高压缩率或极限压缩五个级别。
 
@@ -65,7 +66,7 @@ ISO、JAR、APK、DEB、RPM 及 `.001` 分卷等文件也可以尝试打开，�
 
 **系统要求**：macOS 26 或更高版本，Apple 芯片或 Intel 处理器。
 
-Apple 芯片用户可在 [Releases](https://github.com/laosan577622/SanZipForMac/releases) 中下载 `SanZip-1.0.1-arm64.dmg`。双击打开镜像，把 `SanZip.app` 拖到镜像中的“应用程序”快捷方式，再推出镜像。Intel 用户请从源码构建。
+Apple 芯片用户可在 [Releases](https://github.com/laosan577622/SanZipForMac/releases) 中下载已发布的 Apple 芯片版 DMG。本地构建的当前版本为 `dist/SanZip-1.0.3-arm64.dmg`。双击打开镜像，把 `SanZip.app` 拖到镜像中的“应用程序”快捷方式，再推出镜像。Intel 用户请从源码构建。
 
 ```bash
 git clone https://github.com/laosan577622/SanZipForMac.git
@@ -87,7 +88,7 @@ cd SanZipForMac && swift Build.swift
 
 ZIP 密码仅支持英文字母、数字、空格和半角符号。如需使用中文密码或隐藏文件名，请选择 7z。
 
-**分卷压缩**支持 ZIP 和 7z。点“分卷…”选择预设或输入自定义大小。每卷以 `.001`、`.002` 等结尾，重名时整组编号。解压时把所有分卷放在同一个文件夹中，打开首卷 `.001`。
+**分卷压缩**支持 ZIP 和 7z。点“分卷…”选择预设或输入自定义大小。每卷以 `.001`、`.002` 等结尾，重名时整组编号。解压时可以打开其中任意一卷。
 
 **Windows 兼容**默认开启。压缩时忽略 `.DS_Store`、`__MACOSX` 和 `._` 开头的项目，ZIP 文件名采用 UTF-8。打开旧版 ZIP 时尝试还原 GBK 中文文件名。如需保留这些项目，可在“设置 → 通用”中关闭此选项。
 
@@ -100,6 +101,22 @@ ZIP 密码仅支持英文字母、数字、空格和半角符号。如需使用�
 选中单个文件按空格键可用系统“快速查看”预览。只会临时解出选中的文件，关闭预览后自动清理。也可以将文件或文件夹从列表直接拖到访达或桌面。加密包首次拖出时，按提示解锁后再拖动。
 
 **智能解压**默认开启。全部解压时，若包内只有一个顶层文件夹，就直接使用它。其他情况按压缩包名新建文件夹，重名自动编号。按需解压仍保留所选项目的相对路径。压缩包内另行存放的 ZIP、7z 等文件会保持原样。
+
+### 分卷解压
+
+把同一组分卷放在同一文件夹里并保留原名。拖入任意一卷，或在“打开压缩包”中选择一卷或整组。浏览页会显示卷数，可直接预览、校验、解压所选项目或全部解压。加密包按提示输入密码。
+
+| 分卷方式 | 同一文件夹中的文件示例 |
+| --- | --- |
+| 7z、ZIP 数字分卷 | `资料.7z.001`、`资料.7z.002` 或 `资料.zip.001`、`资料.zip.002` |
+| TAR 数字分卷 | `资料.tar.001`、`资料.tar.002`，也支持 `.tar.gz.001`、`.tar.xz.001`、`.tar.lz.001` 等复合格式 |
+| 标准 ZIP 分卷 | `资料.z01`、`资料.z02`、`资料.zip`，最后的 `.zip` 也要保留 |
+| RAR 分卷 | `资料.part1.rar`、`资料.part2.rar`，也支持 `.part01.rar` 等补零编号 |
+| 旧式 RAR 分卷 | `资料.rar`、`资料.r00`、`资料.r01` |
+
+在访达右键菜单中选中多个分卷时，同一组只解压一次。选择“解压到同名文件夹”时，上述示例的文件夹名均为“资料”。分卷包只读，解压不会删除原卷。
+
+遇到缺卷提示时，先补齐提示中的文件并检查编号。数字分卷的末卷缺失和下载中断可能产生相同的错误，请同时核对最后一卷的大小和总卷数。
 
 ### 编辑压缩包
 

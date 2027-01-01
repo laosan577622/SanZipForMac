@@ -91,13 +91,21 @@ struct StagingArea {
 
 private struct ArchiveReader {
     let source: URL
+    let volumes: ArchiveVolumes?
     var tar: URL?
 
-    var directory: URL { (tar ?? source).deletingLastPathComponent() }
-    var isStandaloneLzip: Bool { tar == nil && source.pathExtension.lowercased() == "lz" }
+    var entry: URL { volumes?.entry ?? source }
+    var files: [URL] { volumes?.files ?? [source] }
+    var logical: URL { ArchiveNames.logicalURL(for: source) }
+    var directory: URL { (tar ?? entry).deletingLastPathComponent() }
+    var isStandaloneLzip: Bool { tar == nil && logical.pathExtension.lowercased() == "lz" }
     var arguments: [String] {
         if let tar { return ["-ttar", "--", tar.path] }
-        return ["--", source.path]
+        if volumes?.numbered == true {
+            let ext = logical.pathExtension.lowercased()
+            if ["7z", "zip", "tar"].contains(ext) { return ["-t" + ext + ".split", "--", entry.path] }
+        }
+        return ["--", entry.path]
     }
 }
 
@@ -105,18 +113,19 @@ extension SevenZip {
     // Use a seekable TAR so the same parser, path checks and selection rules
     // apply as for a plain .tar. No filename from the outer header is used.
     private func withReader<T>(for url: URL, _ operation: (ArchiveReader) async throws -> T) async throws -> T {
-        guard let wrapper = CompressedTar(url) else {
-            return try await operation(ArchiveReader(source: url))
-        }
+        try Task.checkCancellation()
+        var reader = ArchiveReader(source: url, volumes: try ArchiveVolumes(url))
+        guard let wrapper = CompressedTar(reader.logical) else { return try await operation(reader) }
         let temporary = try StagingArea(at: FileManager.default.temporaryDirectory)
         defer { temporary.dispose() }
         let tar = temporary.root.appendingPathComponent("contents.tar")
-        try await unwrap(url, codec: wrapper.codec, to: tar)
+        try await unwrap(reader.entry, codec: wrapper.codec, to: tar, volumes: reader.volumes)
         try Task.checkCancellation()
-        return try await operation(ArchiveReader(source: url, tar: tar))
+        reader.tar = tar
+        return try await operation(reader)
     }
 
-    func unwrap(_ source: URL, codec: String, to tar: URL) async throws {
+    func unwrap(_ source: URL, codec: String, to tar: URL, volumes: ArchiveVolumes? = nil) async throws {
         try Task.checkCancellation()
         try Data().write(to: tar, options: .withoutOverwriting)
         let file = try FileHandle(forWritingTo: tar)
@@ -132,9 +141,10 @@ extension SevenZip {
             try file.write(contentsOf: data)
         }
         if codec == "lzip" {
-            try LzipStream.read(source, output: write)
+            try LzipStream.read(volumes?.files ?? [source], output: write)
         } else {
-            try await invoke("x", ["-t" + codec, "--", source.path], in: source.deletingLastPathComponent(),
+            let type = codec + (volumes?.numbered == true ? ".split" : "")
+            try await invoke("x", ["-t" + type, "--", source.path], in: source.deletingLastPathComponent(),
                              password: nil, stream: write, progress: { _ in })
         }
     }
@@ -145,20 +155,23 @@ extension SevenZip {
 
     private func inspect(_ reader: ArchiveReader, password: String?, windowsCompatible: Bool) async throws -> ArchiveIndex {
         if reader.isStandaloneLzip {
-            try LzipStream.read(reader.source, headerOnly: true)
-            return try ArchiveIndex(url: reader.source, listing: "Size = \n")
+            try LzipStream.read(reader.files, headerOnly: true)
+            return try ArchiveIndex(url: reader.source, listing: "Size = \n", volumeCount: reader.volumes?.files.count)
         }
-        let text = try await invoke("l", reader.arguments, in: reader.directory, password: password, progress: { _ in })
+        let text = try await invoke("l", reader.arguments, in: reader.directory, password: password,
+                                    volumes: reader.tar == nil ? reader.volumes : nil, progress: { _ in })
         try Task.checkCancellation()
-        return try ArchiveIndex(url: reader.source, listing: text, windowsCompatible: windowsCompatible)
+        return try ArchiveIndex(url: reader.source, listing: text, windowsCompatible: windowsCompatible,
+                                volumeCount: reader.volumes?.files.count)
     }
 
     public func verify(_ archive: URL, password: String? = nil, progress: @escaping ProgressHandler = { _ in }) async throws {
         try await withReader(for: archive) { reader in
             if reader.isStandaloneLzip {
-                return try LzipStream.read(archive, progress: progress)
+                return try LzipStream.read(reader.files, progress: progress)
             }
-            try await invoke("t", reader.arguments, in: reader.directory, password: password, progress: progress)
+            try await invoke("t", reader.arguments, in: reader.directory, password: password,
+                             volumes: reader.volumes, progress: progress)
         }
     }
 
@@ -242,6 +255,9 @@ extension SevenZip {
                          selection: Set<String>, password: String?, layout: ExtractionLayout,
                          progress: @escaping ProgressHandler) async throws -> URL {
         try Task.checkCancellation()
+        guard archive.volumeCount == reader.volumes?.files.count else {
+            throw ArchiveError.message("分卷数量已变化，请检查文件是否齐全并重新打开压缩包。")
+        }
         let stage = try StagingArea(at: parent)
         defer { stage.dispose() }
         try FileManager.default.createDirectory(at: stage.folder, withIntermediateDirectories: false)
@@ -254,20 +270,21 @@ extension SevenZip {
             try Data().write(to: target, options: .withoutOverwriting)
             let output = try FileHandle(forWritingTo: target)
             defer { try? output.close() }
-            try LzipStream.read(archive.url, output: { try output.write(contentsOf: $0) }, progress: progress)
+            try LzipStream.read(reader.files, output: { try output.write(contentsOf: $0) }, progress: progress)
             try output.synchronize()
         } else {
             let filter = try stage.filter(names)
             let args = ["-o" + stage.folder.path, "-aou", "-ssc"] + filter + reader.arguments
-            try await invoke("x", args, in: stage.root, writable: stage.folder, password: password, progress: progress)
+            try await invoke("x", args, in: stage.root, writable: stage.folder, password: password,
+                             volumes: reader.volumes, progress: progress)
         }
         try Task.checkCancellation()
         try stage.restoreNames(archive.renamedComponents)
         if layout == .smart, selection.isEmpty, archive.contents(in: "").count == 1, let only = try stage.singleFolder() {
-            _ = try validateExtractedFiles(in: only, archive: archive.url)
+            _ = try validateExtractedFiles(in: only, archive: archive.url, volumes: reader.volumes)
             return try stage.publish(only, as: parent.appendingPathComponent(only.lastPathComponent, isDirectory: true), directory: true)
         }
-        let itemCount = try validateExtractedFiles(in: stage.folder, archive: archive.url,
+        let itemCount = try validateExtractedFiles(in: stage.folder, archive: archive.url, volumes: reader.volumes,
                                                    separateRoots: layout == .currentFolder)
         if itemCount == 0 && !archive.items.isEmpty {
             throw ArchiveError.message("没有解压出匹配的文件，请重新打开压缩包。")
@@ -280,10 +297,11 @@ extension SevenZip {
         return try stage.publish(stage.folder, as: target, directory: true)
     }
 
-    func validateExtractedFiles(in folder: URL, archive: URL, separateRoots: Bool = false) throws -> Int {
+    func validateExtractedFiles(in folder: URL, archive: URL, volumes: ArchiveVolumes? = nil,
+                                separateRoots: Bool = false) throws -> Int {
         let base = folder.resolvingSymlinksInPath().path + "/"
         let fm = FileManager.default
-        let quarantine = try DownloadQuarantine(of: archive)
+        let quarantine = try DownloadQuarantine(sources: volumes?.files ?? [archive])
         try quarantine.apply(to: folder)
         var count = 0
         var failure: Error?

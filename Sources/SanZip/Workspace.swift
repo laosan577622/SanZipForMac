@@ -195,10 +195,9 @@ final class Workspace {
         panel.title = "打开压缩包"
         panel.prompt = "打开"
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        present(panel) { [self] in
-            if let url = panel.url { run(.inspect(url)) }
-        }
+        panel.allowsMultipleSelection = true
+        panel.message = "将所有分卷放在同一文件夹，选择任意一卷即可。"
+        present(panel) { [self] in openArchives(ArchiveNames.grouped(panel.urls)) }
     }
 
     func chooseHashFile() {
@@ -300,14 +299,25 @@ final class Workspace {
         let files = urls.filter(\.isFileURL)
         guard !files.isEmpty else { return }
         let areArchives = files.allSatisfy {
-            ArchiveType.openExtensions.contains($0.pathExtension.lowercased()) && !InputFile($0).isFolder
+            (ArchiveType.openExtensions.contains($0.pathExtension.lowercased()) || ArchiveNames.isVolume($0)) &&
+            !InputFile($0).isFolder
         }
-        if fromFinder, areArchives, defaults.bool(forKey: Setting.extractOnOpen) {
+        guard areArchives, fromFinder || (screen != .compose &&
+              (files.count == 1 || files.contains(where: ArchiveNames.isVolume))) else {
+            add(files, appending: screen == .compose)
+            return
+        }
+        openArchives(ArchiveNames.grouped(files), fromFinder: fromFinder)
+    }
+
+    private func openArchives(_ files: [URL], fromFinder: Bool = false) {
+        guard let first = files.first else { return }
+        if fromFinder, defaults.bool(forKey: Setting.extractOnOpen) {
             home()
             run(.extractHere(files[...]))
-        } else if fromFinder || screen != .compose, files.count == 1, let first = files.first, areArchives {
+        } else if files.count == 1 {
             run(.inspect(first))
-        } else if fromFinder, areArchives {
+        } else {
             let dialog = NSAlert()
             dialog.messageText = "选中了 \(files.count) 个压缩包"
             dialog.informativeText = "预览时一次打开一个压缩包。全部解压会在原位置分别生成文件夹。"
@@ -315,14 +325,12 @@ final class Workspace {
             dialog.addButton(withTitle: "全部解压")
             dialog.addButton(withTitle: "取消")
             switch dialog.runModal() {
-            case .alertFirstButtonReturn: run(.inspect(files[0]))
+            case .alertFirstButtonReturn: run(.inspect(first))
             case .alertSecondButtonReturn:
                 home()
                 run(.extractHere(files[...]))
             default: break
             }
-        } else {
-            add(files, appending: screen == .compose)
         }
     }
 
@@ -463,7 +471,8 @@ final class Workspace {
                                                           smart: smartExtraction, progress: update)
                     archivePassword = key
                     finish(.extract, output)
-                case .extractHere(var files, let destination, let layout):
+                case .extractHere(let selection, let destination, let layout):
+                    var files = ArchiveNames.grouped(Array(selection))[...]
                     let resolved = layout ?? (smartExtraction ? .smart : .namedFolder)
                     while let url = files.first {
                         try Task.checkCancellation()

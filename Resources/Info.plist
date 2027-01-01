@@ -15,9 +15,9 @@
     <key>CFBundleIconFile</key>
     <string>SanZip.icns</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.2</string>
+    <string>1.0.3</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>4</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleDevelopmentRegion</key>
@@ -234,6 +234,16 @@
     </array>
     <key>UTImportedTypeDeclarations</key>
     <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>xyz.577622.SanZip.archive-volume</string>
+            <key>UTTypeDescription</key><string>压缩包分卷</string>
+            <key>UTTypeConformsTo</key><array><string>public.archive</string><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array><string>001</string><string>z01</string><string>r00</string></array>
+            </dict>
+        </dict>
         <dict>
             <key>UTTypeIdentifier</key>
             <string>org.7-zip.7-zip-archive</string>

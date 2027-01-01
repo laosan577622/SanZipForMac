@@ -183,7 +183,8 @@ struct ArchiveBrowser: View {
             }
             entries
             HStack(spacing: 12) {
-                Text("\(index.fileCount) 个文件" + (index.totalBytes.map { " · " + byteLabel($0) } ?? ""))
+                Text((index.volumeCount.map { "\($0) 卷 · " } ?? "") +
+                     "\(index.fileCount) 个文件" + (index.totalBytes.map { " · " + byteLabel($0) } ?? ""))
                     .foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 if !model.selection.isEmpty {
