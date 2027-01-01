@@ -8,7 +8,7 @@
 
 使用 SwiftUI 与 Liquid Glass 构建，内置 7-Zip 引擎，无需安装其他依赖。
 
-![版本](https://img.shields.io/badge/版本-1.0.3-1798FF) ![平台](https://img.shields.io/badge/macOS-26%2B-0665EC?logo=apple&logoColor=white) ![Swift](https://img.shields.io/badge/Swift-6.2%2B-F05138?logo=swift&logoColor=white) ![架构](https://img.shields.io/badge/架构-arm64%20%7C%20x86__64-41BADF) ![引擎](https://img.shields.io/badge/7--Zip-26.07-1762AD) [![许可证](https://img.shields.io/badge/许可证-GPL--3.0-2EA44F)](LICENSE)
+![版本](https://img.shields.io/badge/版本-1.0.4-1798FF) ![平台](https://img.shields.io/badge/macOS-26%2B-0665EC?logo=apple&logoColor=white) ![Swift](https://img.shields.io/badge/Swift-6.2%2B-F05138?logo=swift&logoColor=white) ![架构](https://img.shields.io/badge/架构-arm64%20%7C%20x86__64-41BADF) ![引擎](https://img.shields.io/badge/7--Zip-26.07-1762AD) [![许可证](https://img.shields.io/badge/许可证-GPL--3.0-2EA44F)](LICENSE)
 
 [功能特性](#功能特性) · [安装](#安装) · [使用指南](#使用指南) · [安全设计](#安全设计) · [从源码构建](#从源码构建) · [常见问题](#常见问题) · [参与贡献](#参与贡献)
 
@@ -66,7 +66,7 @@ ISO、JAR、APK、DEB、RPM 等文件也可以尝试打开，实际支持情况�
 
 **系统要求**：macOS 26 或更高版本，Apple 芯片或 Intel 处理器。
 
-Apple 芯片用户可在 [Releases](https://github.com/laosan577622/SanZipForMac/releases) 中下载已发布的 Apple 芯片版 DMG。本地构建的当前版本为 `dist/SanZip-1.0.3-arm64.dmg`。双击打开镜像，把 `SanZip.app` 拖到镜像中的“应用程序”快捷方式，再推出镜像。Intel 用户请从源码构建。
+Apple 芯片用户可在 [Releases](https://github.com/laosan577622/SanZipForMac/releases) 中下载已发布的 Apple 芯片版 DMG。本地构建的当前版本为 `dist/SanZip-1.0.4-arm64.dmg`。双击打开镜像，把 `SanZip.app` 拖到镜像中的“应用程序”快捷方式，再推出镜像。Intel 用户请从源码构建。
 
 ```bash
 git clone https://github.com/laosan577622/SanZipForMac.git
@@ -264,7 +264,7 @@ flowchart LR
 <details>
 <summary><b>右键菜单中没有 SanZip</b></summary>
 
-请确认从“应用程序”文件夹启动了新版 SanZip。在“设置 → 右键菜单”检查访达扩展的启用状态，点“前往启用…”或“管理扩展…”打开系统设置。启用后在访达中右键单击文件或文件夹，空白位置不显示该菜单。
+如果点击命令后菜单短暂消失，请升级到 1.0.4 或更高版本，并从“应用程序”文件夹启动新版 SanZip。在“设置 → 右键菜单”检查访达扩展的启用状态，点“前往启用…”或“管理扩展…”打开系统设置。启用后在访达中右键单击文件或文件夹，空白位置不显示该菜单。
 
 若要恢复“服务”子菜单中的命令，点“重新注册服务”，再到“系统设置 → 键盘 → 键盘快捷键 → 服务”勾选对应项目。
 

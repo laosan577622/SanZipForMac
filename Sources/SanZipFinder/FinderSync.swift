@@ -1,8 +1,11 @@
 import AppKit
 import FinderSync
+import OSLog
 
 @objc(SanZipFinderSync)
 final class SanZipFinderSync: FIFinderSync {
+    private static let log = Logger(subsystem: "xyz.577622.SanZip.FinderSync", category: "Menu")
+
     override init() {
         super.init()
         let workspace = NSWorkspace.shared
@@ -72,29 +75,43 @@ final class SanZipFinderSync: FIFinderSync {
         return root
     }
 
-    // Finder recreates the menu across XPC. Give each operation its own selector
-    // instead of relying on representedObject or the extension's last selection.
-    @objc @MainActor func compose(_ sender: Any?) { send(.compose) }
-    @objc @MainActor func append(_ sender: Any?) { send(.append) }
-    @objc @MainActor func zip(_ sender: Any?) { send(.zip) }
-    @objc @MainActor func sevenZip(_ sender: Any?) { send(.sevenZip) }
-    @objc @MainActor func extractCurrent(_ sender: Any?) { send(.extractCurrent) }
-    @objc @MainActor func extract(_ sender: Any?) { send(.extract) }
-    @objc @MainActor func extractTo(_ sender: Any?) { send(.extractTo) }
-    @objc @MainActor func preview(_ sender: Any?) { send(.preview) }
-    @objc @MainActor func verify(_ sender: Any?) { send(.verify) }
-    @objc @MainActor func hashFile(_ sender: Any?) { send(.hash) }
+    // Finder invokes these Objective-C selectors on its XPC queue. An actor
+    // check at the selector boundary would trap before we can switch queues.
+    @objc nonisolated func compose(_ sender: Any?) { send(.compose) }
+    @objc nonisolated func append(_ sender: Any?) { send(.append) }
+    @objc nonisolated func zip(_ sender: Any?) { send(.zip) }
+    @objc nonisolated func sevenZip(_ sender: Any?) { send(.sevenZip) }
+    @objc nonisolated func extractCurrent(_ sender: Any?) { send(.extractCurrent) }
+    @objc nonisolated func extract(_ sender: Any?) { send(.extract) }
+    @objc nonisolated func extractTo(_ sender: Any?) { send(.extractTo) }
+    @objc nonisolated func preview(_ sender: Any?) { send(.preview) }
+    @objc nonisolated func verify(_ sender: Any?) { send(.verify) }
+    @objc nonisolated func hashFile(_ sender: Any?) { send(.hash) }
 
-    @MainActor private func send(_ command: FinderCommand) {
-        guard let urls = FIFinderSyncController.default().selectedItemURLs(),
-              let requestURL = FinderRequest(command, urls: urls).prepare() else { return }
+    private nonisolated func send(_ command: FinderCommand) {
+        // The selection is valid only during this action. Snapshot it before
+        // returning to Finder and keep the sender and controller on this queue.
+        guard let urls = FIFinderSyncController.default().selectedItemURLs(), !urls.isEmpty else {
+            Self.log.error("访达未提供选中的项目。")
+            return
+        }
+        let request = FinderRequest(command, urls: urls)
+        DispatchQueue.main.async { Self.open(request) }
+    }
+
+    @MainActor private static func open(_ request: FinderRequest) {
+        guard let requestURL = request.prepare() else {
+            log.error("无法准备访达菜单请求。")
+            return
+        }
         // Select the containing app explicitly, even if multiple copies exist.
         let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let options = NSWorkspace.OpenConfiguration()
         options.addsToRecentItems = false
         options.allowsRunningApplicationSubstitution = false
-        NSWorkspace.shared.open([requestURL], withApplicationAt: app, configuration: options) { _, error in
-            if error != nil {
+        NSWorkspace.shared.open([requestURL], withApplicationAt: app, configuration: options) { @Sendable _, error in
+            if let error {
+                Self.log.error("无法打开 SanZip，错误代码 \((error as NSError).code)。")
                 Task { @MainActor in _ = FinderRequest.consume(requestURL) }
             }
         }
